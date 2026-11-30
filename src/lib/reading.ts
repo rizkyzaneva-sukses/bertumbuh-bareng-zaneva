@@ -84,9 +84,15 @@ export async function recordReading(
   // Tidak ada kemajuan (angka sama / dikoreksi turun) = jangan sentuh log.
   // Kalau orang baru pertama kali mencatat dan langsung isi halaman 0, juga
   // tidak perlu baris kosong di database.
-  if (added <= 0 && after === 0) return { added: 0, before, after };
-
   const dayKey = jakartaKey(now);
+  if (added <= 0) {
+    // Tanpa kemajuan JANGAN bikin baris baru — dulu lahir baris "0 halaman"
+    // yang tampil di ranking sebagai "📖 Judul — 0 hlm". Kalau hari ini sudah
+    // ada barisnya, cukup posisi terakhirnya yang dibetulkan.
+    await client.readingLog.updateMany({ where: { userId, bookId, dayKey }, data: { lastPage: after } });
+    return { added: 0, before, after };
+  }
+
   await client.readingLog.upsert({
     where: { userId_bookId_dayKey: { userId, bookId, dayKey } },
     create: { userId, bookId, dayKey, pagesRead: added, lastPage: after },
@@ -142,6 +148,7 @@ export async function recordReading(
    for (const l of logs) {
      const row = byUser.get(l.userId);
      if (!row) continue; // log milik user yang sudah dihapus
+     if (l.pagesRead <= 0) continue; // baris lama "cuma membetulkan angka", bukan membaca
      row.books.push({
        bookId: l.bookId,
        title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",

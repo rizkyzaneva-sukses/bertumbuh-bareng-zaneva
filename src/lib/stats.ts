@@ -22,6 +22,33 @@ export type Reader = { userId: string; name: string; finishedAt: Date | null };
  * Karena itu juga buku yang sedang dipinjam tetap bisa terhitung selesai kalau
  * orangnya sudah menandai beres (dibaca di kantor, lalu dikembalikan belakangan).
  */
+/**
+ * Total halaman yang sudah dibaca per orang ("hlm total" di ranking).
+ *
+ * Per (orang, buku) diambil yang TERBESAR dari: jumlah log harian, atau posisi
+ * halaman terakhirnya. Log saja tidak cukup — ada jalan yang memindahkan posisi
+ * tanpa log: "Beres baca" versi lama (lompat 104 → 181 tanpa dicatat), balasan
+ * WA, migrasi data, dan progres sebelum log harian ada. Akibatnya buku 181
+ * halaman yang sudah TUNTAS cuma terhitung 104 (kasus Zulfah). Sebaliknya log
+ * bisa lebih besar dari posisi (angka dibetulkan turun), jadi bukan posisi saja.
+ */
+export function totalPagesByUser(
+  logs: { userId: string; bookId: string; pagesRead: number }[],
+  progresses: { userId: string; bookId: string; lastPage: number }[],
+) {
+  const perBuku = new Map<string, { userId: string; pages: number }>();
+  const tambah = (userId: string, bookId: string, n: number, gabung: (a: number, b: number) => number) => {
+    const key = `${userId}:${bookId}`;
+    const cur = perBuku.get(key);
+    perBuku.set(key, { userId, pages: cur ? gabung(cur.pages, n) : n });
+  };
+  for (const l of logs) tambah(l.userId, l.bookId, l.pagesRead, (a, b) => a + b);
+  for (const p of progresses) tambah(p.userId, p.bookId, p.lastPage, Math.max);
+  const total = new Map<string, number>();
+  for (const { userId, pages } of perBuku.values()) total.set(userId, (total.get(userId) ?? 0) + pages);
+  return total;
+}
+
 export async function getDashboard(now = new Date(), viewer?: BookViewer) {
   const todayKey = jakartaKey(now);
   const [users, books, loans, progresses, logs] = await Promise.all([
@@ -96,14 +123,15 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
   // Sengaja dipisah dari `finishedCount` (buku TUNTAS): buku 320 halaman yang
   // baru dibaca 60 halaman BELUM tuntas, tapi tetap kerja keras yang harus
   // terlihat di dashboard — bukan dianggap "tidak ada".
-  const pagesByUser = new Map<string, number>();
+  const pagesByUser = totalPagesByUser(logs, progresses);
   const todayByUser = new Map<string, number>();
   // Buku yang dibaca HARI INI per orang, urut halaman terbanyak. Dipakai
   // kolom judul di ranking — angka 97 hlm baru adil kalau kelihatan bukunya.
   const todayBooksByUser = new Map<string, { title: string; pages: number }[]>();
   for (const l of logs) {
-    pagesByUser.set(l.userId, (pagesByUser.get(l.userId) ?? 0) + l.pagesRead);
-    if (l.dayKey === todayKey) {
+    // Baris 0 halaman (cuma membetulkan angka) bukan "membaca hari ini" —
+    // dulu muncul di ranking sebagai "📖 Judul — 0 hlm".
+    if (l.dayKey === todayKey && l.pagesRead > 0) {
       todayByUser.set(l.userId, (todayByUser.get(l.userId) ?? 0) + l.pagesRead);
       const arr = todayBooksByUser.get(l.userId);
       const row = { title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
@@ -267,8 +295,8 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
       returnedUnfinished,
       /** total halaman dibaca SEMUA orang hari ini */
       todayPages: logs.filter((l) => l.dayKey === todayKey).reduce((s, l) => s + l.pagesRead, 0),
-      /** total halaman dibaca SEMUA orang sejak log harian aktif */
-      totalPages: logs.reduce((s, l) => s + l.pagesRead, 0),
+      /** total halaman dibaca SEMUA orang (aturan sama dengan `totalPagesByUser`) */
+      totalPages: [...pagesByUser.values()].reduce((s, n) => s + n, 0),
     },
     ranking,
     perUser,
@@ -289,7 +317,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
  * tests/beranda.test.ts.
  */
 export async function getRingkasanBeranda(userId: string) {
-  const [perUser, pages] = await Promise.all([
+  const [perUser, pages, posisi] = await Promise.all([
     prisma.readingProgress.groupBy({
       by: ["userId"],
       where: { status: "SELESAI" },
@@ -298,7 +326,8 @@ export async function getRingkasanBeranda(userId: string) {
     // Total halaman tercatat per orang. Wajib ikut, karena ranking dashboard
     // sekarang juga memuat pembaca yang belum menuntaskan buku — kalau Beranda
     // tidak menghitungnya, urutan & isi ranking dua halaman ini berbeda.
-    prisma.readingLog.groupBy({ by: ["userId"], _sum: { pagesRead: true } }),
+    prisma.readingLog.groupBy({ by: ["userId", "bookId"], _sum: { pagesRead: true } }),
+    prisma.readingProgress.findMany({ select: { userId: true, bookId: true, lastPage: true } }),
   ]);
 
   // Nama dibutuhkan karena `getDashboard()` memecah seri dengan nama
@@ -307,7 +336,10 @@ export async function getRingkasanBeranda(userId: string) {
   const namaMap = new Map(nama.map((u) => [u.id, u.name.trim() || displayPhone(u.phone)]));
 
   const selesaiMap = new Map(perUser.map((r) => [r.userId, r._count]));
-  const halamanMap = new Map(pages.map((r) => [r.userId, r._sum.pagesRead ?? 0]));
+  const halamanMap = totalPagesByUser(
+    pages.map((r) => ({ userId: r.userId, bookId: r.bookId, pagesRead: r._sum.pagesRead ?? 0 })),
+    posisi,
+  );
 
   // Sama seperti dashboard: yang tuntas ATAU yang sudah membaca halaman.
   const urut = [...new Set([...selesaiMap.keys(), ...halamanMap.keys()])]

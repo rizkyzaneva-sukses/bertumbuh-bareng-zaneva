@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { borrowBook, effectiveStatus, returnLoan, AppError } from "@/lib/loans";
 import { runReminderJob, followUpText } from "@/lib/reminders";
 import { verifyReturnToken } from "@/lib/tokens";
-import { getDashboard } from "@/lib/stats";
+import { getDashboard, getRingkasanBeranda } from "@/lib/stats";
 import { visibleBooks } from "@/lib/book-access";
 import { markFinished, renewLoan, saveProgress, RENEW_LIMIT } from "@/lib/reading";
 import { afterReturnText, ackFinishText, ackUnfinishedText, parseAnswer, pollPromptReplies, deliverPendingPrompts } from "@/lib/wa-prompts";
@@ -445,6 +445,30 @@ describe("dashboard", () => {
     await saveProgress(u.id, b.id, 150, wib("2026-11-18", "10:00"));
     const fixed = await prisma.readingProgress.findUniqueOrThrow({ where: { id: done.id } });
     expect(fixed).toMatchObject({ lastPage: 150, status: "SEDANG_DIBACA", finishedAt: null });
+  });
+
+  it("kasus Zulfah: tuntas lewat jalur tanpa log tetap terhitung penuh di 'hlm total', tanpa baris 0 hlm", async () => {
+    const u = await prisma.user.create({ data: { name: "Zulfah", phone: "6281000000022", passwordHash: "x" } });
+    const b = await prisma.book.create({ data: { title: "Seratus Delapan Satu", author: "Q", pages: 181, stock: 1 } });
+    const t0 = wib("2026-11-29", "09:00");
+    await saveProgress(u.id, b.id, 104, t0);
+    // "Beres baca" versi lama: posisi lompat ke 181 TANPA masuk log harian.
+    await prisma.readingProgress.update({
+      where: { userId_bookId: { userId: u.id, bookId: b.id } },
+      data: { lastPage: 181, status: "SELESAI", finishedAt: t0 },
+    });
+    // Besoknya disimpan ulang manual di 181 → tidak ada kemajuan, tidak boleh lahir baris 0 hlm.
+    const t1 = wib("2026-11-30", "09:00");
+    await saveProgress(u.id, b.id, 181, t1);
+    expect(await prisma.readingLog.count({ where: { userId: u.id, bookId: b.id } })).toBe(1);
+
+    const d = await getDashboard(t1);
+    const me = d.ranking.find((r) => r.userId === u.id)!;
+    expect(me).toMatchObject({ finishedCount: 1, totalPagesRead: 181, todayPages: 0 });
+    expect(me.todayBooks).toEqual([]);
+    // Beranda harus memakai angka yang sama dengan dashboard.
+    const beranda = await getRingkasanBeranda(u.id);
+    expect(beranda.top.find((r) => r.userId === u.id)?.totalPagesRead).toBe(181);
   });
 
   it("buku tanpa jumlah halaman: edit halaman tidak mengubah status selesai", async () => {
