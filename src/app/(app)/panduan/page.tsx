@@ -22,7 +22,8 @@ export default async function PanduanPage() {
           <li><b>Pinjam</b> maksimal {MAX_ACTIVE_LOANS} buku sekaligus, {lamaPinjam} hari kerja (Ahad tidak dihitung).</li>
           <li><b>Tidak perlu balikin dulu</b> untuk memperpanjang — jatuh tempo digeser, maksimal {RENEW_LIMIT}×.</li>
           <li><b>Progres baca tersimpan</b> per buku, bukan per peminjaman. Kepotong pindah buku? Lanjut lagi kapan pun.</li>
-          <li><b>Selesai</b> ditandai olehmu (klik di app, atau balas <code>1</code> di WA) — bukan otomatis saat buku dikembalikan.</li>
+          <li><b>Selesai</b> ditandai olehmu (klik di app, atau balas <code>1</code> di WA) — bukan otomatis saat buku dikembalikan. Halamannya otomatis jadi halaman terakhir buku.</li>
+          <li><b>Buku pribadi</b> (milikmu sendiri) bisa dicatat juga — hanya kamu &amp; admin yang melihat, tanpa pinjam dan tanpa jatuh tempo.</li>
         </ul>
       </div>
 
@@ -64,6 +65,18 @@ export default async function PanduanPage() {
             Balas <code>1</code> kalau tuntas, atau <code>2 (50)</code> kalau baru sampai halaman 50.
           </li>
         </ol>
+        <h3>Sudah tuntas?</h3>
+        <p className="small" style={{ margin: 0 }}>
+          Ketuk <b>✓ Beres baca</b>. Halamannya otomatis jadi halaman terakhir buku (mis. <b>181 dari 181</b>), dan sisa
+          halaman yang belum sempat kamu catat ikut terhitung. Mengisi halaman terakhir lalu <b>Simpan</b> juga otomatis
+          dianggap selesai.
+        </p>
+        <h3>Salah catat?</h3>
+        <p className="small" style={{ margin: 0 }}>
+          Halaman tetap bisa diubah walau buku sudah selesai — di Beranda, atau <Link href="/riwayat">Riwayat</Link> →
+          bagian <b>Selesai dibaca</b>. Kalau angkanya diturunkan di bawah halaman terakhir, tanda selesai dilepas (ada
+          konfirmasi dulu). Mau membatalkan saja? Ketuk <b>Batalkan selesai</b>.
+        </p>
         <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
           <b>Contoh cerita:</b> kamu baca Buku A sampai halaman 200, kepotong mau lanjut Buku B, lalu keburu Buku C.
           Semua tercatat sendiri-sendiri. Buka <Link href="/riwayat">Riwayat</Link> → bagian <b>Lanjutkan bacaan</b> →
@@ -117,21 +130,43 @@ export default async function PanduanPage() {
         </p>
       </div>
 
-      <h2>6. Arti angka di Dashboard</h2>
+      <h2>6. Buku pribadi</h2>
       <div className="card">
-        <ul className="list">
-          <li><b>Judul buku</b> — jumlah judul di rak.</li>
-          <li><b>Sedang dipinjam</b> — transaksi pinjaman yang belum kembali.</li>
-          <li><b>Beres dibaca</b> — buku yang <b>kamu tandai selesai</b>, dari app maupun balasan WA <code>1</code>.</li>
-          <li><b>Terlambat</b> — lewat jatuh tempo dan belum dikembalikan.</li>
+        <p style={{ marginTop: 0 }}>
+          Punya buku sendiri di rumah? Bacaannya bisa dicatat juga, supaya ikut terhitung di dashboard.
+        </p>
+        <ol style={{ paddingLeft: 20, margin: 0 }}>
+          <li>Buka menu <b>Buku</b> → tab <Link href="/buku?jenis=pribadi"><b>Pribadiku</b></Link>.</li>
+          <li>Ketuk <b>Tambah buku pribadi</b>, isi judul, penulis, dan jumlah halaman, lalu <b>Simpan</b>.</li>
+          <li>Bukunya muncul di bagian <b>Buku pribadiku</b> di Beranda &amp; Riwayat. Catat halaman dan <b>Beres baca</b> seperti biasa.</li>
+        </ol>
+        <ul className="list" style={{ marginTop: 10 }}>
+          <li><b>Hanya kamu &amp; admin</b> yang bisa melihat bukunya. Anggota lain tidak melihatnya di rak.</li>
+          <li><b>Tidak perlu dipinjam</b> — tanpa jatuh tempo, tidak perlu dikembalikan, tidak ada pengingat WA, dan tidak memakai jatah {MAX_ACTIVE_LOANS} buku pinjaman.</li>
+          <li><b>Tetap masuk ranking</b> — halaman &amp; buku tuntasnya dihitung untukmu. Orang lain hanya melihat tulisan &ldquo;Buku pribadi&rdquo;, bukan judulnya.</li>
+          <li><b>Edit atau hapus</b> — buka detail bukunya → <b>Edit buku pribadi</b> / <b>Hapus</b>.</li>
         </ul>
         <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
-          Ranking pembaca dihitung dari jumlah buku yang <b>beres dibaca</b>. Jadi kalau kamu balas{" "}
-          <code>2 (50)</code>, buku itu belum masuk hitungan — dan itu memang adil.
+          Isi jumlah halamannya, ya. Tanpa itu persentase tidak bisa dihitung dan buku tidak bisa otomatis selesai.
         </p>
       </div>
 
-      <h2>7. Usulkan buku &amp; notifikasi</h2>
+      <h2>7. Arti angka di Dashboard</h2>
+      <div className="card">
+        <ul className="list">
+          <li><b>Judul buku</b> — jumlah judul buku perusahaan di rak (buku pribadi tidak dihitung).</li>
+          <li><b>Sedang dipinjam</b> — transaksi pinjaman yang belum kembali.</li>
+          <li><b>Halaman hari ini</b> — jumlah halaman yang dicatat semua karyawan hari ini.</li>
+          <li><b>Terlambat</b> — lewat jatuh tempo dan belum dikembalikan.</li>
+        </ul>
+        <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
+          Ranking diurutkan dari jumlah <b>buku tuntas</b>; kalau sama, dari <b>hlm total</b> — semua halaman yang
+          sudah kamu baca. Buku yang tuntas dihitung penuh sampai halaman terakhir. Kalau kamu balas{" "}
+          <code>2 (50)</code>, buku itu belum tuntas, tapi 50 halamannya tetap masuk hlm total.
+        </p>
+      </div>
+
+      <h2>8. Usulkan buku &amp; notifikasi</h2>
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Usul lewat WhatsApp</h3>
         <p className="muted small" style={{ margin: "0 0 8px" }}>
@@ -163,10 +198,11 @@ export default async function PanduanPage() {
 
       {isAdmin && (
         <>
-          <h2>8. Khusus admin</h2>
+          <h2>9. Khusus admin</h2>
           <div className="card">
             <ul className="list">
               <li><b>Tambah buku</b> — Profil → Panel admin → tab <b>Buku</b>. Kategori <b>wajib dipilih dari daftar</b>, jangan diketik bebas, supaya rak tidak pecah jadi puluhan label. Setiap buku baru otomatis memicu <b>notifikasi ke semua anggota</b>.</li>
+              <li><b>Buku perusahaan / pribadi</b> — di form buku, pilih <b>Perusahaan</b> atau <b>Pribadi · nama orangnya</b>. Admin melihat semua buku pribadi (label <b>Pribadi · nama</b>, bisa disaring lewat <b>Semua jenis</b>). Mengubah buku perusahaan jadi pribadi ditolak selama masih ada yang meminjam.</li>
               <li><b>Rekap usulan buku</b> — Panel admin → tab <b>Usulan</b>. Tekan <b>Sudah dibeli</b>, peminta otomatis dikabari lewat WA.</li>
               <li><b>Tambah anggota/admin</b> — Panel admin → tab <b>User</b> → form <b>Tambah pengguna</b>. Password sementara diberikan sistem, kirimkan ke orangnya.</li>
               <li><b>Catat kondisi buku</b> — saat menandai dikembalikan, pilih <i>Baik / Rusak ringan / Rusak berat / Hilang</i>. Hanya <b>Hilang</b> yang mengurangi stok; anggota tidak bisa mencatat rusak/hilang, itu khusus admin.</li>
