@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 
@@ -43,6 +43,9 @@ export function ReadingControls({
 }) {
   const router = useRouter();
   const [page, setPage] = useState(String(lastPage || ""));
+  // Ikuti angka dari server setelah router.refresh() (mis. "Beres baca" yang
+  // melompatkan halaman ke total) — tanpa ini input masih menampilkan angka lama.
+  useEffect(() => setPage(String(lastPage || "")), [lastPage]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -60,7 +63,10 @@ export function ReadingControls({
     const p = r.progress!;
     setMsg({
       ok: true,
-      text: p.status === "SELESAI" ? "Tercatat — buku ini selesai dibaca! 🎉" : `Tersimpan di halaman ${p.lastPage} (${p.percent}%)`,
+      text:
+        p.status === "SELESAI" && !finished
+          ? "Tercatat — buku ini selesai dibaca! 🎉"
+          : `Tersimpan di halaman ${p.lastPage}${totalPages ? ` (${p.percent}%)` : ""}`,
     });
     router.refresh();
   }
@@ -76,41 +82,43 @@ export function ReadingControls({
 
   return (
     <div style={{ marginTop: 8 }} data-testid={compact ? "progress-compact" : "progress"}>
-      {finished ? (
-        <div className="row between">
+      {finished && (
+        <div className="row between" style={{ marginBottom: 6 }}>
           <span className="chip green">✓ Selesai dibaca</span>
           <button className="btn sm ghost" disabled={busy} onClick={() => toggleDone(false)} data-testid="unfinish">
             Batalkan
           </button>
         </div>
-      ) : (
-        <>
-          <label className="small muted" htmlFor={`pg-${bookId}`}>
-            Terakhir halaman
-          </label>
-          <div className="row page-entry">
-            <input
-              id={`pg-${bookId}`}
-              inputMode="numeric"
-              type="number"
-              min={0}
-              max={totalPages ?? undefined}
-              value={page}
-              onChange={(e) => setPage(e.target.value)}
-              placeholder="0"
-              data-testid="page-input"
-            />
-            {totalPages ? <span className="small muted">/ {totalPages}</span> : null}
-            <button className="btn sm soft" disabled={busy} onClick={save} data-testid="save-page">
-              {busy ? "…" : "Simpan"}
-            </button>
-          </div>
-          <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn sm ghost" disabled={busy} onClick={() => toggleDone(true)} data-testid="mark-finished">
-              ✓ Beres baca
-            </button>
-          </div>
-        </>
+      )}
+      {/* Input halaman TETAP tampil walau sudah selesai: angka halamannya masih
+          perlu bisa dibetulkan (salah ketik, atau buku tanpa jumlah halaman
+          yang ditandai beres di halaman 0). */}
+      <label className="small muted" htmlFor={`pg-${bookId}`}>
+        Terakhir halaman
+      </label>
+      <div className="row page-entry">
+        <input
+          id={`pg-${bookId}`}
+          inputMode="numeric"
+          type="number"
+          min={0}
+          max={totalPages ?? undefined}
+          value={page}
+          onChange={(e) => setPage(e.target.value)}
+          placeholder="0"
+          data-testid="page-input"
+        />
+        {totalPages ? <span className="small muted">/ {totalPages}</span> : null}
+        <button className="btn sm soft" disabled={busy} onClick={save} data-testid="save-page">
+          {busy ? "…" : "Simpan"}
+        </button>
+      </div>
+      {!finished && (
+        <div className="row" style={{ marginTop: 6 }}>
+          <button className="btn sm ghost" disabled={busy} onClick={() => toggleDone(true)} data-testid="mark-finished">
+            ✓ Beres baca
+          </button>
+        </div>
       )}
       {msg && <div className={msg.ok ? "ok" : "err"} role="status">{msg.text}</div>}
     </div>
