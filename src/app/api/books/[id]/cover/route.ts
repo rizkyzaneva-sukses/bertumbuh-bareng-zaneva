@@ -16,11 +16,11 @@ import { sajikanSampul, MAX_BYTES, OK_MIME } from "@/lib/sampul";
  */
 export const GET = handler<{ id: string }>(
   { allowMustChange: true },
-  async (req, { params }) => {
+  async (req, { params, user }) => {
     const url = new URL(req.url);
     const diminta = Number(url.searchParams.get("w") ?? 0);
     const versi = url.searchParams.get("v") ?? "0";
-    return sajikanSampul(params.id, diminta, versi);
+    return sajikanSampul(params.id, diminta, versi, user);
   },
 );
 

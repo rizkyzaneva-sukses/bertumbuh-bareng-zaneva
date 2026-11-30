@@ -5,7 +5,9 @@ import { api } from "./api";
 import { BookCover } from "./BookCover";
 
 export type BookIssues = { ringan: number; berat: number; hilang: number };
+type Owner = { id: string; name: string };
 export type AdminBook = {
+  ownerId: string | null;
   id: string;
   title: string;
   author: string;
@@ -111,11 +113,12 @@ function CoverPicker({ bookId, title, author, category, coverUrl, onChanged }: {
   );
 }
 
-function BookForm({ initial, onDone, onCancel }: { initial?: AdminBook; onDone: () => void; onCancel?: () => void }) {
+function BookForm({ initial, owners, onDone, onCancel }: { owners: Owner[]; initial?: AdminBook; onDone: () => void; onCancel?: () => void }) {
   const [f, setF] = useState({
     title: initial?.title ?? "", author: initial?.author ?? "", pages: initial?.pages?.toString() ?? "",
     category: initial?.category ?? "", synopsis: initial?.synopsis ?? "", stock: String(initial?.stock ?? 1),
   });
+  const [ownerId, setOwnerId] = useState(initial?.ownerId ?? "");
   const [coverUrl, setCoverUrl] = useState(initial?.coverUrl ?? "");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -124,7 +127,7 @@ function BookForm({ initial, onDone, onCancel }: { initial?: AdminBook; onDone: 
     e.preventDefault();
     setErr("");
     setBusy(true);
-    const body = { title: f.title, author: f.author, pages: f.pages.trim() ? Number(f.pages) : null, category: f.category, synopsis: f.synopsis, stock: Number(f.stock || 1), coverUrl };
+    const body = { ownerId: ownerId || null, title: f.title, author: f.author, pages: f.pages.trim() ? Number(f.pages) : null, category: f.category, synopsis: f.synopsis, stock: Number(f.stock || 1), coverUrl };
     const r = initial ? await api(`/api/books/${initial.id}`, "PATCH", body) : await api("/api/books", "POST", body);
     setBusy(false);
     if (!r.ok) return setErr(r.error ?? "Gagal menyimpan");
@@ -133,11 +136,17 @@ function BookForm({ initial, onDone, onCancel }: { initial?: AdminBook; onDone: 
   }
   return (
     <form onSubmit={submit} data-testid={initial ? "edit-book-form" : "add-book-form"}>
+      <label className="field">Jenis buku dan pemilik
+        <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} name="ownerId">
+          <option value="">Perusahaan</option>
+          {owners.map((u) => <option key={u.id} value={u.id}>Pribadi · {u.name}</option>)}
+        </select>
+      </label>
       <div className="field"><label>Judul</label><input value={f.title} onChange={set("title")} name="title" /></div>
       <div className="field"><label>Penulis</label><input value={f.author} onChange={set("author")} name="author" /></div>
       <div className="grid cols2">
         <div className="field"><label>Jumlah halaman</label><input inputMode="numeric" value={f.pages} onChange={set("pages")} name="pages" placeholder="Kosongkan kalau belum tahu" /></div>
-        <div className="field"><label>Stok (eksemplar)</label><input inputMode="numeric" value={f.stock} onChange={set("stock")} name="stock" /></div>
+        {!ownerId && <div className="field"><label>Stok (eksemplar)</label><input inputMode="numeric" value={f.stock} onChange={set("stock")} name="stock" /></div>}
       </div>
       <div className="field">
         <label>Kategori</label>
@@ -168,7 +177,7 @@ function BookForm({ initial, onDone, onCancel }: { initial?: AdminBook; onDone: 
   );
 }
 
-export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: AdminBook[]; archived?: AdminBook[]; totalIssues?: number }) {
+export function AdminBooks({ books, owners, archived = [], totalIssues = 0 }: { owners: Owner[]; books: AdminBook[]; archived?: AdminBook[]; totalIssues?: number }) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -180,9 +189,12 @@ export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: A
   // tercampur dengan koleksi aktif — dan supaya jumlah arsip terlihat jelas.
   const [tab, setTab] = useState<"rak" | "arsip">("rak");
   const list = tab === "rak" ? books : archived;
-  const shown = list.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q.toLowerCase()));
+  const [kind, setKind] = useState("");
+  const ownerNames = new Map(owners.map((u) => [u.id, u.name]));
+  const filtered = list.filter((b) => !kind || (b.ownerId ? "pribadi" : "perusahaan") === kind);
+  const shown = filtered.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q.toLowerCase()));
   const bermasalah = books.filter((b) => b.issues && (b.issues.ringan + b.issues.berat + b.issues.hilang) > 0);
-  const tanpaSampul = books.filter((b) => !b.coverUrl).length;
+  const tanpaSampul = filtered.filter((b) => !b.coverUrl).length;
 
   async function del(b: AdminBook) {
     if (!confirm(`Hapus "${b.title}" PERMANEN?\n\nSampul, riwayat pinjam, dan progres baca buku ini ikut terhapus dan tidak bisa dibatalkan.\n\nKalau hanya ingin menyimpan bukunya, pakai "Arsipkan" — datanya tetap utuh.`)) return;
@@ -215,7 +227,12 @@ export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: A
         <input style={{ flex: 1 }} type="search" placeholder="Cari buku…" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn" onClick={() => setAdding(!adding)} data-testid="toggle-add-book">{adding ? "Tutup" : "+ Tambah buku"}</button>
       </div>
-      {adding && <div className="card"><h2>Buku baru</h2><BookForm onDone={() => { setAdding(false); router.refresh(); }} onCancel={() => setAdding(false)} /></div>}
+      <label className="field">Jenis buku
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">Semua jenis</option><option value="perusahaan">Perusahaan</option><option value="pribadi">Pribadi</option>
+        </select>
+      </label>
+      {adding && <div className="card"><h2>Buku baru</h2><BookForm owners={owners} onDone={() => { setAdding(false); router.refresh(); }} onCancel={() => setAdding(false)} /></div>}
       {err && <div className="err" role="alert">{err}</div>}
       {note && <div className="ok" role="status" data-testid="arsip-note">{note}</div>}
       <div className="tabs" role="tablist">
@@ -268,7 +285,7 @@ export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: A
         </div>
       )}
       <p className="muted small">
-        {shown.length} dari {list.length} judul · {tab === "rak"
+        {shown.length} dari {filtered.length} judul · {tab === "rak"
           ? tanpaSampul > 0 ? `${tanpaSampul} masih pakai sampul otomatis` : "semua judul sudah punya gambar sampul"
           : `${archived.length} buku disimpan, datanya utuh`}
       </p>
@@ -280,7 +297,7 @@ export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: A
       {shown.map((b) => (
         <div className="card" key={b.id} data-testid={tab === "arsip" ? "archived-book" : "admin-book"}>
           {editing === b.id ? (
-            <BookForm initial={b} onDone={() => { setEditing(null); router.refresh(); }} onCancel={() => setEditing(null)} />
+            <BookForm owners={owners} initial={b} onDone={() => { setEditing(null); router.refresh(); }} onCancel={() => setEditing(null)} />
           ) : (
             <>
               <div className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap", gap: 12 }}>
@@ -288,9 +305,10 @@ export function AdminBooks({ books, archived = [], totalIssues = 0 }: { books: A
                   <BookCover book={b} size="xs" />
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
+                  {b.ownerId && <span className="chip">Pribadi · {ownerNames.get(b.ownerId)}</span>}
                   <h3 style={{ margin: 0 }}>{b.title}</h3>
                   <div className="small muted">
-                    {b.author} · {b.pages ? `${b.pages} hlm` : "halaman belum diisi"} · stok {b.stock}{b.active ? ` (${b.active} dipinjam)` : ""}
+                    {b.author} · {b.pages ? `${b.pages} hlm` : "halaman belum diisi"}{!b.ownerId && ` · stok ${b.stock}`}{b.active ? ` (${b.active} dipinjam)` : ""}
                   </div>
                   {b.archivedAt && (
                     <div className="meta" style={{ marginTop: 4 }}>

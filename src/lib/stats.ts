@@ -1,5 +1,6 @@
 import { prisma } from "./db";
 import { effectiveStatus } from "./loan-status";
+import { canSeeBook, COMPANY_BOOKS, visibleBooks, type BookViewer } from "./book-access";
 import { RAK_FILTER } from "./archive";
 import { keyFromDbDate, jakartaKey } from "./dates";
 import { displayPhone } from "./phone";
@@ -21,14 +22,14 @@ export type Reader = { userId: string; name: string; finishedAt: Date | null };
  * Karena itu juga buku yang sedang dipinjam tetap bisa terhitung selesai kalau
  * orangnya sudah menandai beres (dibaca di kantor, lalu dikembalikan belakangan).
  */
-export async function getDashboard(now = new Date()) {
+export async function getDashboard(now = new Date(), viewer?: BookViewer) {
   const todayKey = jakartaKey(now);
   const [users, books, loans, progresses, logs] = await Promise.all([
     prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
-    prisma.book.findMany({ where: RAK_FILTER, orderBy: { title: "asc" } }),
-    prisma.loan.findMany({ include: { book: { select: { id: true, title: true, author: true } } }, orderBy: { borrowedAt: "desc" } }),
+    prisma.book.findMany({ where: { ...RAK_FILTER, ...COMPANY_BOOKS }, orderBy: { title: "asc" } }),
+    prisma.loan.findMany({ include: { book: { select: { id: true, title: true, author: true, ownerId: true } } }, orderBy: { borrowedAt: "desc" } }),
     prisma.readingProgress.findMany({
-      include: { book: { select: { id: true, title: true, author: true } } },
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true } } },
       orderBy: [{ finishedAt: "desc" }],
     }),
     // Rekap halaman dibaca. Ini yang menjawab "dia sudah baca berapa halaman",
@@ -45,7 +46,7 @@ export async function getDashboard(now = new Date()) {
         bookId: true,
         dayKey: true,
         pagesRead: true,
-        book: { select: { title: true } },
+        book: { select: { title: true, ownerId: true } },
       },
     }),
   ]);
@@ -105,7 +106,7 @@ export async function getDashboard(now = new Date()) {
     if (l.dayKey === todayKey) {
       todayByUser.set(l.userId, (todayByUser.get(l.userId) ?? 0) + l.pagesRead);
       const arr = todayBooksByUser.get(l.userId);
-      const row = { title: l.book?.title ?? "?", pages: l.pagesRead };
+      const row = { title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
       if (arr) arr.push(row);
       else todayBooksByUser.set(l.userId, [row]);
     }
@@ -118,8 +119,8 @@ export async function getDashboard(now = new Date()) {
     const doneProgress = punyaku.filter((p) => p.status === "SELESAI");
     const finishedBooks = doneProgress.map((p) => ({
       id: p.book.id,
-      title: p.book.title,
-      author: p.book.author,
+      title: canSeeBook(p.book.ownerId, viewer) ? p.book.title : "Buku pribadi",
+      author: canSeeBook(p.book.ownerId, viewer) ? p.book.author : "",
       finishedAt: p.finishedAt,
     }));
     const reading = mine
@@ -146,8 +147,8 @@ export async function getDashboard(now = new Date()) {
       if (!cur) {
         returnedMap.set(l.bookId, {
           id: l.bookId,
-          title: l.book.title,
-          author: l.book.author,
+          title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",
+          author: canSeeBook(l.book.ownerId, viewer) ? l.book.author : "",
           lastReturnedAt: l.returnedAt,
           times: 1,
         });
@@ -356,7 +357,7 @@ export async function getRingkasanBeranda(userId: string) {
  */
 export async function unfinishedFor(userId: string) {
   const rows = await prisma.readingProgress.findMany({
-    where: { userId, status: "SEDANG_DIBACA" },
+    where: { userId, status: "SEDANG_DIBACA", book: visibleBooks({ id: userId }) },
     include: { book: { select: { id: true, title: true, author: true, pages: true, category: true, coverUrl: true } } },
     orderBy: { updatedAt: "desc" },
   });

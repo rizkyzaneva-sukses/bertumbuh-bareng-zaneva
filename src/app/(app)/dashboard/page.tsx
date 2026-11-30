@@ -16,7 +16,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const user = await requireUser();
   const { tab: t } = await searchParams;
   const tab = TABS.some((x) => x.key === t) ? t! : "ranking";
-  const d = await getDashboard();
+  const d = await getDashboard(undefined, user);
   return (
     <>
       <h1>Dashboard 📊</h1>
@@ -69,8 +69,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                         melebar keluar layar HP. */}
                     {r.todayBooks.length > 0 && (
                       <span className="rank-books">
-                        {r.todayBooks.map((b) => (
-                          <span key={b.title} className="rank-book" title={b.title}>
+                        {r.todayBooks.map((b, i) => (
+                          <span key={i} className="rank-book" title={b.title}>
                             📖 {b.title}
                             <span className="muted"> — {b.pages} hlm</span>
                           </span>
@@ -112,7 +112,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               )}
               <h3>✅ Sudah selesai dibaca</h3>
               {u.finished.length === 0 ? <p className="muted small">Belum ada.</p> : (
-                <ul className="list">{u.finished.map((b) => <li key={b.id}>{b.title} <span className="small muted">· {b.author}</span></li>)}</ul>
+                <ul className="list">{u.finished.map((b) => <li key={b.id}>{b.title} {b.author && <span className="small muted">· {b.author}</span>}</li>)}</ul>
               )}
               {/* Buku yang sudah kembali ke rak sengaja DILIPAT: yang dicari
                   di dashboard adalah "sekarang dia sedang baca apa". */}
@@ -128,7 +128,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                         <li key={b.id}>
                           {b.title}
                           <span className="small muted">
-                            {" "}· {b.author}
+                            {b.author && ` · ${b.author}`}
                             {b.lastReturnedAt ? ` · kembali ${formatTanggalPendek(b.lastReturnedAt.toISOString().slice(0, 10))}` : ""}
                             {b.times > 1 ? ` · ${b.times}×` : ""}
                           </span>{" "}

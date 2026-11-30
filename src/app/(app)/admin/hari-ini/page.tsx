@@ -1,3 +1,4 @@
+import { requireAdminPage } from "@/lib/auth";
 import { getTodayReading } from "@/lib/reading";
 import { formatTanggalPendek } from "@/lib/dates";
 import { Stat } from "@/components/ui";
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
  * list orangnya"*.
  */
 export default async function AdminHariIni() {
-  const d = await getTodayReading();
+  const d = await getTodayReading(undefined, await requireAdminPage());
   const sudah = d.readers.filter((r) => r.status === "SUDAH");
   const belum = d.readers.filter((r) => r.status === "BELUM");
 

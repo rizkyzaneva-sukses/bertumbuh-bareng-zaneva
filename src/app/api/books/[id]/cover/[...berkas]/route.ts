@@ -21,7 +21,7 @@ import { sajikanSampul, LEBAR_DIIZINKAN } from "@/lib/sampul";
  */
 export const GET = handler<{ id: string; berkas: string[] }>(
   { allowMustChange: true },
-  async (_req, { params }) => {
+  async (_req, { params, user }) => {
     // Bentuk yang diharapkan: ["<versi>", "<lebar>.webp"]
     if (params.berkas.length !== 2) return fail("Alamat sampul tidak dikenal", 404, "NOT_FOUND");
 
@@ -34,6 +34,6 @@ export const GET = handler<{ id: string; berkas: string[] }>(
     // membanjiri server dengan ?w=1..999 yang masing-masing memicu resize.
     if (!LEBAR_DIIZINKAN.includes(lebar)) return fail("Lebar sampul tidak diizinkan", 400, "LEBAR");
 
-    return sajikanSampul(params.id, lebar, versi);
+    return sajikanSampul(params.id, lebar, versi, user);
   },
 );

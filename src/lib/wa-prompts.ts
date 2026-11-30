@@ -1,3 +1,4 @@
+import { COMPANY_BOOKS } from "./book-access";
 import { prisma } from "./db";
 import { markFinished, saveProgress } from "./reading";
 import { wahaSendText, wahaFetchMessages, type SendText } from "./waha";
@@ -114,7 +115,7 @@ export async function deliverPendingPrompts(
     if (h >= SEND_UNTIL_HOUR) return { sent: 0, failed: 0, skipped: "lewat jendela kirim (>= 20.00 WIB)" };
   }
   const due = await prisma.waPrompt.findMany({
-    where: { sentAt: null, answeredAt: null, expiresAt: { gt: now } },
+    where: { book: COMPANY_BOOKS, sentAt: null, answeredAt: null, expiresAt: { gt: now } },
     include: { user: true, book: true },
     orderBy: { createdAt: "asc" },
     take: opts.limit ?? 20,
@@ -176,7 +177,7 @@ export async function pollPromptReplies(
   const fetchMessages = opts.fetchMessages ?? wahaFetchMessages;
 
   const pending = await prisma.waPrompt.findMany({
-    where: { answeredAt: null, sentAt: { not: null }, expiresAt: { gt: now } },
+    where: { book: COMPANY_BOOKS, answeredAt: null, sentAt: { not: null }, expiresAt: { gt: now } },
     include: { user: true, book: true },
     orderBy: { sentAt: "asc" },
   });
@@ -185,7 +186,7 @@ export async function pollPromptReplies(
   // tidak punya baris DB (mis. terkirim manual), tapi balasannya tetap harus
   // tertangkap. Tanpa daftar ini, balasan seperti `2(100)` hilang diam-diam.
   const recentlyReturned = await prisma.loan.findMany({
-    where: { returnedAt: { gte: new Date(now.getTime() - ORPHAN_WINDOW_MS) } },
+    where: { book: COMPANY_BOOKS, returnedAt: { gte: new Date(now.getTime() - ORPHAN_WINDOW_MS) } },
     select: { userId: true, user: { select: { id: true, name: true, phone: true } } },
     distinct: ["userId"],
   });
@@ -231,7 +232,7 @@ export async function pollPromptReplies(
 
     const title = bookTitleFromPrompt(question.body);
     if (!title) return false;
-    const book = await prisma.book.findFirst({ where: { title }, select: { id: true } });
+    const book = await prisma.book.findFirst({ where: { ...COMPANY_BOOKS, title }, select: { id: true } });
     if (!book) return false;
 
     if (parsed.answer === "1") await markFinished(userId, book.id, true, now);
@@ -354,7 +355,7 @@ export async function pollPromptReplies(
 /** Berapa pertanyaan yang masih menggantung — untuk panel admin. */
 export async function promptStats() {
   const [waiting, answeredFinish, answeredUnfinished] = await Promise.all([
-    prisma.waPrompt.count({ where: { answeredAt: null } }),
+    prisma.waPrompt.count({ where: { book: COMPANY_BOOKS, answeredAt: null } }),
     prisma.waPrompt.count({ where: { answer: "1" } }),
     prisma.waPrompt.count({ where: { answer: "2" } }),
   ]);

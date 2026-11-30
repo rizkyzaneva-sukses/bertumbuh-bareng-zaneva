@@ -1,3 +1,6 @@
+import { PersonalReading } from "@/components/PersonalReading";
+import { COMPANY_BOOKS, visibleBooks } from "@/lib/book-access";
+import { displayPhone } from "@/lib/phone";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -19,11 +22,11 @@ export default async function Beranda() {
   const user = await requireUser();
   const baruSejak = new Date(addDays(jakartaKey(new Date()), -(BARU_HARI - 1)) + "T00:00:00Z");
   const [loans, ringkas, prog, lanjut, baru, lamaPinjam] = await Promise.all([
-    prisma.loan.findMany({ where: { userId: user.id }, include: { book: true }, orderBy: { borrowedAt: "desc" } }),
+    prisma.loan.findMany({ where: { userId: user.id, book: COMPANY_BOOKS }, include: { book: true }, orderBy: { borrowedAt: "desc" } }),
     getRingkasanBeranda(user.id),
     progressMap(user.id),
     unfinishedFor(user.id),
-    prisma.book.findMany({ where: { createdAt: { gte: baruSejak }, archivedAt: null }, orderBy: { createdAt: "desc" }, take: 12 }),
+    prisma.book.findMany({ where: { ...visibleBooks(user), createdAt: { gte: baruSejak }, archivedAt: null }, include: { owner: { select: { name: true, phone: true } } }, orderBy: { createdAt: "desc" }, take: 12 }),
     getLoanWorkingDays(),
   ]);
   const active = loans.filter((l) => !l.returnedAt);
@@ -71,12 +74,14 @@ export default async function Beranda() {
               <Link key={b.id} href={`/buku/${b.id}`} className="mini" style={{ color: "inherit", textDecoration: "none" }}>
                 <BookCover book={b} size="sm" />
                 <div className="tile-title">{b.title}</div>
+                {b.owner && <span className="chip">Pribadi{user.role === "ADMIN" && ` · ${b.owner.name || displayPhone(b.owner.phone)}`}</span>}
               </Link>
             ))}
           </div>
         </>
       )}
 
+      <PersonalReading userId={user.id} />
       <h2>Pinjaman saya</h2>
       {active.length === 0 ? (
         <div className="card">

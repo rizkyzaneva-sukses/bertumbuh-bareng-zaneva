@@ -1,25 +1,9 @@
+import { visibleBooks, type BookViewer } from "./book-access";
 import sharp from "sharp";
 import { prisma } from "@/lib/db";
 import { AppError } from "@/lib/loans";
 
-/**
- * Penyaji sampul buku — dipakai DUA rute:
- *
- *  1. `/api/books/<id>/cover?w=<lebar>            → rute lama (tautan lama, pratinjau admin)
- *  2. `/api/books/<id>/cover/<versi>/<lebar>.webp → rute ber-EKSTENSI untuk CDN
- *
- * Kenapa harus ada rute ber-ekstensi (ini temuan penting, bukan hiasan):
- * Cloudflare hanya menyimpan respons di cache tepi kalau URL-nya berakhiran
- * ekstensi berkas statis (`.webp`, `.jpg`, …). Path `/api/books/x/cover?w=320`
- * tidak punya ekstensi, jadi `Cache-Control: public, immutable` yang sudah kita
- * kirim DIIABAIKAN dan setiap permintaan tetap menyeberang ke server
- * (`cf-cache-status: DYNAMIC`). Begitu URL-nya berakhiran `.webp`, Cloudflare
- * menyimpannya dan permintaan berikutnya tidak lagi menyentuh server sama sekali.
- *
- * Lebar dan versi ditaruh di PATH, bukan query string, supaya identitas cache
- * tidak bergantung pada setelan "Cache Level" Cloudflare (yang bisa
- * mengabaikan query string → lebar 440 dan 320 bisa tertukar).
- */
+/** Penyaji bersama untuk URL lama dan varian .webp. Ukuran kecil disimpan di cache proses setelah pemeriksaan akses. */
 
 const MAX_BYTES = 2 * 1024 * 1024; // 2 MB — cukup untuk sampul 1000px
 const OK_MIME = ["image/jpeg", "image/png", "image/webp"];
@@ -50,8 +34,8 @@ function simpanCache(kunci: string, body: Buffer, mime: string) {
   cache.set(kunci, { body, mime });
 }
 
-/** Header cache: setahun, immutable — aman karena versi ikut di URL. */
-const CACHE_HEADER = "public, max-age=31536000, immutable";
+// Kepemilikan bisa berubah. Setiap permintaan harus melewati pemeriksaan akses di server.
+const CACHE_HEADER = "private, no-store";
 
 function balas(body: Buffer, mime: string, tambahan: Record<string, string> = {}) {
   return new Response(new Uint8Array(body), {
@@ -75,8 +59,8 @@ function balas(body: Buffer, mime: string, tambahan: Record<string, string> = {}
  * sampul rusak (dibuktikan di browser: 20/20 broken). Dengan resize di rute
  * ini, cookie browser ikut terkirim dan HP hanya mengunduh versi kecil.
  */
-export async function sajikanSampul(id: string, lebar: number, versi = "0"): Promise<Response> {
-  const cover = await prisma.bookCover.findUnique({ where: { bookId: id } });
+export async function sajikanSampul(id: string, lebar: number, versi: string, viewer: BookViewer): Promise<Response> {
+  const cover = await prisma.bookCover.findUnique({ where: { bookId: id, book: visibleBooks(viewer) } });
   if (!cover) throw new AppError("NOT_FOUND", "Sampul tidak ada", 404);
 
   const asli = Buffer.from(cover.bytes);

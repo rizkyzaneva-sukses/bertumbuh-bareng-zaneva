@@ -100,9 +100,13 @@ model User {
   bookRequests       BookRequest[]
   pushSubscriptions  PushSubscription[]
   readingLogs        ReadingLog[]
+  ownedBooks         Book[]
 }
 
 model Book {
+  /// Null = rak perusahaan. Buku pribadi hanya untuk pemilik dan admin.
+  ownerId   String?
+  owner     User?    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   id        String   @id @default(cuid())
   title     String
   author    String
@@ -132,6 +136,7 @@ model Book {
 
   @@index([title])
   @@index([archivedAt])
+  @@index([ownerId])
 }
 
 /// Gambar sampul hasil unggahan admin, disimpan di DB (bukan di disk) supaya

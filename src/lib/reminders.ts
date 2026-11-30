@@ -1,3 +1,4 @@
+import { COMPANY_BOOKS } from "./book-access";
 import { prisma } from "./db";
 import { dayOfWeek, diffDays, formatTanggal, jakartaHour, jakartaKey, keyFromDbDate } from "./dates";
 import { issueReturnToken } from "./loans";
@@ -88,7 +89,7 @@ export async function runReminderJob(opts: JobOptions = {}): Promise<JobResult> 
 
   // tandai terlambat (aman dijalankan kapan saja)
   const late = await prisma.loan.updateMany({
-    where: { returnedAt: null, status: "DIPINJAM", dueDate: { lt: new Date(today + "T00:00:00Z") } },
+    where: { book: COMPANY_BOOKS, returnedAt: null, status: "DIPINJAM", dueDate: { lt: new Date(today + "T00:00:00Z") } },
     data: { status: "TERLAMBAT" },
   });
   result.markedLate = late.count;
@@ -104,7 +105,7 @@ export async function runReminderJob(opts: JobOptions = {}): Promise<JobResult> 
   running = true;
   try {
     const loans = await prisma.loan.findMany({
-      where: { returnedAt: null, dueDate: { lte: new Date(today + "T00:00:00Z") } },
+      where: { book: COMPANY_BOOKS, returnedAt: null, dueDate: { lte: new Date(today + "T00:00:00Z") } },
       include: { user: true, book: true, reminders: true },
       orderBy: [{ dueDate: "asc" }, { borrowedAt: "asc" }],
     });
@@ -196,7 +197,7 @@ export async function runReminderJob(opts: JobOptions = {}): Promise<JobResult> 
   // supaya dia tahu kondisi seluruh tim tanpa harus buka panel.
   try {
     const lateLoans = await prisma.loan.findMany({
-      where: { returnedAt: null, dueDate: { lt: new Date(today + "T00:00:00Z") } },
+      where: { book: COMPANY_BOOKS, returnedAt: null, dueDate: { lt: new Date(today + "T00:00:00Z") } },
       include: { user: true, book: true },
       orderBy: [{ dueDate: "asc" }],
     });

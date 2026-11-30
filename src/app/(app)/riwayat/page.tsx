@@ -1,3 +1,4 @@
+import { PersonalReading } from "@/components/PersonalReading";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -94,6 +95,8 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
           </Link>
         ))}
       </div>
+
+      {f !== "dipinjam" && <PersonalReading userId={user.id} filter={f} />}
 
       {/* ── Belum tuntas: buku sudah kembali tapi bacaan belum kelar ── */}
       {tampilLanjut && (

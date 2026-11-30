@@ -1,3 +1,6 @@
+import { requireAdminPage } from "@/lib/auth";
+import { visibleBooks } from "@/lib/book-access";
+import { displayPhone } from "@/lib/phone";
 import { prisma } from "@/lib/db";
 import { AdminBooks } from "@/components/AdminBooks";
 import { RAK_FILTER } from "@/lib/archive";
@@ -6,12 +9,13 @@ export const metadata = { title: "Admin · Buku" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminBuku() {
-  const [books, archived, active, damaged] = await Promise.all([
-    prisma.book.findMany({ where: RAK_FILTER, orderBy: { title: "asc" } }),
+  const access = visibleBooks(await requireAdminPage());
+  const [books, archived, active, damaged, owners] = await Promise.all([
+    prisma.book.findMany({ where: { ...RAK_FILTER, ...access }, orderBy: { title: "asc" } }),
     // Arsip dipisah: buku di arsip TIDAK di rak, tapi datanya utuh dan bisa
     // dikembalikan. Daftarnya tetap ditampilkan di sini supaya admin tidak
     // "kehilangan" buku yang pernah disimpan.
-    prisma.book.findMany({ where: { archivedAt: { not: null } }, orderBy: { archivedAt: "desc" } }),
+    prisma.book.findMany({ where: { ...access, archivedAt: { not: null } }, orderBy: { archivedAt: "desc" } }),
     prisma.loan.groupBy({ by: ["bookId"], where: { returnedAt: null }, _count: true }),
     // Buku yang pernah kembali rusak/hilang — supaya admin tahu mana yang perlu diganti.
     prisma.loan.groupBy({
@@ -19,6 +23,7 @@ export default async function AdminBuku() {
       where: { condition: { in: ["RUSAK_RINGAN", "RUSAK_BERAT", "HILANG"] } },
       _count: true,
     }),
+    prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
   ]);
   const a = new Map(active.map((x) => [x.bookId, x._count]));
   const issues = new Map<string, { ringan: number; berat: number; hilang: number }>();
@@ -33,6 +38,7 @@ export default async function AdminBuku() {
 
   const view = (b: (typeof books)[number]) => ({
     id: b.id,
+    ownerId: b.ownerId,
     title: b.title,
     author: b.author,
     pages: b.pages,
@@ -47,6 +53,7 @@ export default async function AdminBuku() {
 
   return (
     <AdminBooks
+      owners={owners.map((u) => ({ id: u.id, name: u.name || displayPhone(u.phone) }))}
       totalIssues={totalBermasalah}
       books={books.map(view)}
       archived={archived.map(view)}

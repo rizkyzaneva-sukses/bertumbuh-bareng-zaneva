@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { COMPANY_BOOKS } from "./book-access";
 import { prisma } from "./db";
 import { defaultPassword, hashPassword } from "./password";
 import { normalizePhone } from "./phone";
@@ -48,7 +49,7 @@ export function synopsisFor(r: CatalogRow): string {
 export async function seedBooks() {
   let added = 0;
   for (const r of loadCatalog()) {
-    const exists = await prisma.book.findFirst({ where: { title: r.title } });
+    const exists = await prisma.book.findFirst({ where: { ...COMPANY_BOOKS, title: r.title } });
     if (exists) continue;
     await prisma.book.create({
       data: {
@@ -87,13 +88,13 @@ export async function seedVerifiedCovers() {
     // Judul di DB produksi kadang berupa versi panjang ("Deep Work: Cara Berhasil
     // Fokus …") sementara katalog menyimpan yang pendek ("Deep Work"). Cocokkan
     // exact dulu, lalu awalan judul — jangan sampai sampul tertukar buku.
-    const exact = await prisma.book.updateMany({ where: { title, coverUrl: "" }, data: { coverUrl: url } });
+    const exact = await prisma.book.updateMany({ where: { ...COMPANY_BOOKS, title, coverUrl: "" }, data: { coverUrl: url } });
     if (exact.count > 0) {
       applied += exact.count;
       continue;
     }
     const prefix = await prisma.book.updateMany({
-      where: { title: { startsWith: `${title}:` }, coverUrl: "" },
+      where: { ...COMPANY_BOOKS, title: { startsWith: `${title}:` }, coverUrl: "" },
       data: { coverUrl: url },
     });
     applied += prefix.count;

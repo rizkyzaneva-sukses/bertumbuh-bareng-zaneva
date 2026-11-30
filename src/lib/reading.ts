@@ -1,3 +1,4 @@
+import { visibleBooks, canSeeBook, COMPANY_BOOKS, type BookViewer } from "./book-access";
 import { prisma } from "./db";
 import { AppError } from "./errors";
 import { MAX_ACTIVE_LOANS, effectiveStatus } from "./loan-status";
@@ -34,7 +35,7 @@ export function toProgressView(p: {
 
 /** Semua progres bacaan satu orang, diindeks per bookId. */
 export async function progressMap(userId: string) {
-  const rows = await prisma.readingProgress.findMany({ where: { userId } });
+  const rows = await prisma.readingProgress.findMany({ where: { userId, book: visibleBooks({ id: userId }) } });
   const map = new Map<string, ProgressView>();
   for (const r of rows) map.set(r.bookId, toProgressView(r));
   return map;
@@ -116,13 +117,13 @@ export async function recordReading(
    status: "SUDAH" | "BELUM";
  };
 
- export async function getTodayReading(now = new Date()) {
+ export async function getTodayReading(now = new Date(), viewer?: BookViewer) {
    const dayKey = jakartaKey(now);
    const [users, logs] = await Promise.all([
      prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
      prisma.readingLog.findMany({
        where: { dayKey },
-       include: { book: { select: { id: true, title: true, author: true, pages: true } } },
+       include: { book: { select: { id: true, title: true, author: true, pages: true, ownerId: true } } },
        orderBy: { pagesRead: "desc" },
      }),
    ]);
@@ -143,8 +144,8 @@ export async function recordReading(
      if (!row) continue; // log milik user yang sudah dihapus
      row.books.push({
        bookId: l.bookId,
-       title: l.book.title,
-       author: l.book.author,
+       title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",
+       author: canSeeBook(l.book.ownerId, viewer) ? l.book.author : "",
        pagesRead: l.pagesRead,
        lastPage: l.lastPage,
        totalPages: l.book.pages,
@@ -174,23 +175,31 @@ export async function recordReading(
   * halaman detail supaya admin bisa lihat pola "rajin di awal minggu, hilang
   * di akhir minggu".
   */
- export async function getReadingHistory(userId: string, days = 7, now = new Date()) {
+ export async function getReadingHistory(userId: string, days = 7, now = new Date(), viewer?: BookViewer) {
    const today = jakartaKey(now);
    const keys: string[] = [];
    for (let i = days - 1; i >= 0; i--) keys.push(addDays(today, -i));
    const logs = await prisma.readingLog.findMany({
      where: { userId, dayKey: { in: keys } },
-     include: { book: { select: { title: true, author: true } } },
+     include: { book: { select: { title: true, ownerId: true } } },
    });
    return keys.map((key) => {
      const rows = logs.filter((l) => l.dayKey === key);
      return {
        dayKey: key,
        pages: rows.reduce((s, r) => s + r.pagesRead, 0),
-       books: rows.map((r) => ({ title: r.book.title, pagesRead: r.pagesRead })),
+       books: rows.map((r) => ({ title: canSeeBook(r.book.ownerId, viewer) ? r.book.title : "Buku pribadi", pagesRead: r.pagesRead })),
      };
    });
  }
+
+// Hak mencatat mengikuti pemilik, bahkan untuk admin. Kunci juga menjaga delta saat dua tab menyimpan bersamaan.
+async function bookForProgress(tx: Prisma.TransactionClient, userId: string, id: string) {
+  await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${id} FOR UPDATE`;
+  const book = await tx.book.findUnique({ where: { ...visibleBooks({ id: userId }), id }, select: { pages: true } });
+  if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
+  return book;
+}
 
  /**
   * Simpan halaman terakhir yang dibaca.
@@ -210,19 +219,14 @@ export async function recordReading(
   * Jadi tidak ada input ganda: satu angka, dua kegunaan (posisi + rekap harian).
   */
  export async function saveProgress(userId: string, bookId: string, lastPage: number, now = new Date()) {
-   const book = await prisma.book.findUnique({ where: { id: bookId }, select: { id: true, pages: true } });
-   if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
-
-   const total = book.pages ?? null;
-   const page = Number.isFinite(lastPage) ? Math.max(0, Math.trunc(lastPage)) : 0;
-   const clamped = total ? Math.min(page, total) : page;
-   // null = jumlah halaman tidak diketahui → status tidak disentuh.
-   const done = total ? clamped >= total : null;
-
-   // Posisi SEBELUM diupdate — dasar hitung delta harian. Dibaca di dalam
-   // transaksi yang sama supaya dua tab yang mencatat bersamaan tidak
-   // menghasilkan delta dobel.
    const saved = await prisma.$transaction(async (tx) => {
+     const book = await bookForProgress(tx, userId, bookId);
+     const total = book.pages ?? null;
+     const page = Number.isFinite(lastPage) ? Math.max(0, Math.trunc(lastPage)) : 0;
+     const clamped = total ? Math.min(page, total) : page;
+     // null = jumlah halaman tidak diketahui → status tidak disentuh.
+     const done = total ? clamped >= total : null;
+
      const before = await tx.readingProgress.findUnique({
        where: { userId_bookId: { userId, bookId } },
        select: { lastPage: true, status: true },
@@ -267,9 +271,8 @@ export async function recordReading(
  * "Beres baca" dari halaman 100/300 tidak tercatat membaca 200 halaman hari itu.
  */
 export async function markFinished(userId: string, bookId: string, done = true, now = new Date()) {
-  const book = await prisma.book.findUnique({ where: { id: bookId }, select: { id: true, pages: true } });
-  if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
   return prisma.$transaction(async (tx) => {
+    const book = await bookForProgress(tx, userId, bookId);
     const before = await tx.readingProgress.findUnique({
       where: { userId_bookId: { userId, bookId } },
       select: { lastPage: true, status: true },
@@ -374,11 +377,11 @@ export type MyBook = {
 export async function myHistory(userId: string, now = new Date()) {
   const [loans, progresses] = await Promise.all([
     prisma.loan.findMany({
-      where: { userId },
+      where: { userId, book: COMPANY_BOOKS },
       include: { book: true },
       orderBy: { borrowedAt: "desc" },
     }),
-    prisma.readingProgress.findMany({ where: { userId } }),
+    prisma.readingProgress.findMany({ where: { userId, book: visibleBooks({ id: userId }) } }),
   ]);
   const prog = new Map(progresses.map((p) => [p.bookId, toProgressView(p)]));
 

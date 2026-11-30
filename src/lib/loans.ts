@@ -1,3 +1,4 @@
+import { canSeeBook, COMPANY_BOOKS, type BookViewer } from "./book-access";
 import { prisma } from "./db";
 import { computeLoanDueDate, dateFromKey, jakartaKey, keyFromDbDate } from "./dates";
 import { getLoanCountFrom, getLoanWorkingDays } from "./settings";
@@ -18,14 +19,15 @@ export async function borrowBook(userId: string, bookId: string, now = new Date(
   const anchor = await getLoanCountFrom();
   return prisma.$transaction(async (tx) => {
     // kunci baris user & buku supaya batas 2 buku dan stok aman dari balapan request
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    const [viewer] = await tx.$queryRaw<BookViewer[]>`SELECT id, role FROM "User" WHERE id = ${userId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${bookId} FOR UPDATE`;
     const book = await tx.book.findUnique({ where: { id: bookId } });
-    if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
+    if (!book || !canSeeBook(book.ownerId, viewer)) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
+    if (book.ownerId) throw new AppError("PRIVATE_BOOK", "Buku pribadi dapat langsung dibaca tanpa dipinjam.", 409);
     // Buku yang diarsipkan hilang dari rak, jadi jangan bisa dipinjam lewat
     // jalur mana pun (tombol, detail buku, atau request langsung ke API).
     if (book.archivedAt) throw new AppError("ARCHIVED", "Buku ini sudah diarsipkan dan tidak bisa dipinjam.", 409);
-    const active = await tx.loan.findMany({ where: { userId, returnedAt: null }, select: { bookId: true } });
+    const active = await tx.loan.findMany({ where: { userId, returnedAt: null, book: COMPANY_BOOKS }, select: { bookId: true } });
     if (active.length >= MAX_ACTIVE_LOANS)
       throw new AppError("LIMIT", `Maksimal ${MAX_ACTIVE_LOANS} buku dalam satu waktu. Balikin dulu salah satu ya.`, 409);
     if (active.some((l) => l.bookId === bookId))

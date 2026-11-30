@@ -1,3 +1,4 @@
+import { visibleBooks } from "@/lib/book-access";
 import { prisma } from "@/lib/db";
 import { AppError } from "@/lib/loans";
 import { handler, json, fail } from "@/lib/http";
@@ -23,7 +24,7 @@ const MIN_BYTES = 1024;
 /** Hanya boleh 1 bukti per peminjaman. */
 export const GET = handler<{ id: string }>({}, async (_req, { user, params }) => {
   const loan = await prisma.loan.findUnique({
-    where: { id: params.id },
+    where: { id: params.id, book: visibleBooks(user) },
     select: { id: true, userId: true, returnedAt: true },
   });
   if (!loan) throw new AppError("NOT_FOUND", "Peminjaman tidak ditemukan", 404);
@@ -60,7 +61,7 @@ export const GET = handler<{ id: string }>({}, async (_req, { user, params }) =>
  */
 export const POST = handler<{ id: string }>({}, async (req, { user, params }) => {
   const loan = await prisma.loan.findUnique({
-    where: { id: params.id },
+    where: { id: params.id, book: visibleBooks(user) },
     select: { id: true, userId: true, returnedAt: true },
   });
   if (!loan) throw new AppError("NOT_FOUND", "Peminjaman tidak ditemukan", 404);

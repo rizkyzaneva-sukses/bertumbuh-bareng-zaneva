@@ -70,7 +70,7 @@ export async function setArchived(bookId: string, archived: boolean, now = new D
 /** Buku yang boleh dipinjam: ada di rak DAN stoknya belum habis. */
 export async function assertBorrowable(bookId: string) {
   const book = await prisma.book.findUnique({
-    where: { id: bookId },
+    where: { id: bookId, ownerId: null },
     select: { id: true, title: true, archivedAt: true },
   });
   if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);

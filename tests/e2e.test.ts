@@ -140,7 +140,7 @@ describe("alur end-to-end lewat HTTP", () => {
     expect((await sinta.api("/api/auth/change-password", "POST", { newPassword: "SintaBaru123" })).status).toBe(200);
     expect((await sinta.html("/buku")).text).not.toContain("force-password-modal");
     expect((await sinta.api("/api/admin/users", "GET")).status).toBe(403);
-    expect((await sinta.api("/api/books", "POST", { title: "x", author: "y" })).status).toBe(403);
+    expect((await sinta.api("/api/admin/requests", "GET")).status).toBe(403);
     const adminPage = await sinta.html("/admin/pengguna");
     // Grup halaman punya loading.tsx → Next mulai streaming lebih awal, jadi
     // `redirect("/")` diselesaikan di klien lewat RSC payload: respons bisa 200
@@ -325,6 +325,54 @@ describe("alur end-to-end lewat HTTP", () => {
     expect(login).toContain('name="apple-mobile-web-app-capable"');
     expect(login).toContain('rel="manifest"');
     expect(login).toContain('name="theme-color"');
+  });
+
+  it("buku pribadi hanya dapat dilihat pemilik dan admin, termasuk lewat tautan langsung", async () => {
+    const title = "Catatan pribadi Sinta";
+    const add = await sinta.api("/api/books", "POST", { title, author: "Sinta", pages: 21, ownerId: ids.budi });
+    expect(add.status).toBe(201);
+    expect(add.body.book.ownerId).toBe(ids.sinta);
+    const id = add.body.book.id;
+    const path = `/api/books/${id}`;
+    for (const client of [admin, sinta]) {
+      expect((await client.api("/api/books", "GET")).body.books).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+      expect((await client.html(`/buku/${id}`)).text).toContain(title);
+    }
+    expect((await budi.api("/api/books", "GET")).body.books).not.toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+    const hidden = await budi.html(`/buku/${id}`);
+    expect(hidden.status).toBe(404);
+    expect(hidden.text).not.toContain(title);
+    expect((await sinta.api("/api/progress", "POST", { bookId: id, done: true })).status).toBe(200);
+    for (const url of ["/", "/riwayat", "/buku?jenis=pribadi", "/dashboard", "/dashboard?tab=orang"]) {
+      expect((await budi.html(url)).text, url).not.toContain(title);
+      expect((await sinta.html(url)).text, url).toContain(title);
+    }
+    expect((await admin.html("/admin/hari-ini")).text).toContain(title);
+    expect((await admin.html("/admin/buku")).text).toContain(title);
+    expect((await budi.api(path, "PATCH", { title: "Coba" })).status).toBe(404);
+    expect((await budi.api(path, "DELETE")).status).toBe(404);
+    expect((await admin.api("/api/progress", "POST", { bookId: id, lastPage: 1 })).status).toBe(404);
+    expect((await sinta.api(path, "PATCH", { ownerId: null })).status).toBe(403);
+    expect((await sinta.api(path, "PATCH", { pages: 23 })).body.book.pages).toBe(23);
+    expect((await sinta.api(path, "DELETE")).status).toBe(200);
+  });
+
+  it("admin dapat mengubah jenis buku setelah semua eksemplarnya kembali", async () => {
+    const title = "Catatan koleksi kedua";
+    const add = await admin.api("/api/books", "POST", { title, author: "Budi", ownerId: ids.budi });
+    expect(add.body.book.ownerId).toBe(ids.budi);
+    const id = add.body.book.id;
+    const path = `/api/books/${id}`;
+    expect((await admin.api(path, "PATCH", { ownerId: null })).body.book.ownerId).toBeNull();
+    const loan = await budi.api("/api/loans", "POST", { bookId: id });
+    expect(loan.status).toBe(201);
+    expect((await admin.api(path, "PATCH", { ownerId: ids.sinta })).status).toBe(409);
+    expect((await budi.api(`/api/loans/${loan.body.loan.id}/return`)).status).toBe(200);
+    expect((await admin.api(path, "PATCH", { ownerId: ids.sinta })).body.book.ownerId).toBe(ids.sinta);
+    expect((await budi.html("/riwayat")).text).not.toContain(title);
+    expect((await budi.html("/")).text).not.toContain(title);
+    expect((await budi.html("/dashboard?tab=orang")).text).not.toContain(title);
+    expect(await prisma.waPrompt.count({ where: { bookId: id, answeredAt: null } })).toBe(0);
   });
 
   it("logout menghapus sesi", async () => {

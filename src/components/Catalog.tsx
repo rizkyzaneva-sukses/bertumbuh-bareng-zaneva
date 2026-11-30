@@ -16,6 +16,7 @@ export type CatalogBook = {
   available: number;
   mine: boolean;
   coverUrl: string;
+  ownerLabel: string | null;
   /** Nama orang yang sedang memegang buku ini (kosong kalau tersedia). */
   holders: string[];
 };
@@ -28,7 +29,7 @@ export type CatalogBook = {
  * sebagai SAMPUL 2:3 yang besar (bukan baris teks), kategori jadi "lorong" yang
  * bisa disaring, dan tombol pinjam menempel di bawah sampul seperti tombol beli.
  */
-export function Catalog({ books, slotsFull, isAdmin, lamaHari }: { books: CatalogBook[]; slotsFull: boolean; isAdmin: boolean; lamaHari: number }) {
+export function Catalog({ personal, books, slotsFull, isAdmin, lamaHari }: { personal: boolean; books: CatalogBook[]; slotsFull: boolean; isAdmin: boolean; lamaHari: number }) {
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   /**
@@ -67,7 +68,7 @@ export function Catalog({ books, slotsFull, isAdmin, lamaHari }: { books: Catalo
           data-testid="search"
         />
       </div>
-      <div className="tabs-scroll">
+      {!personal && <div className="tabs-scroll">
       <div className="tabs status-tabs" role="tablist" aria-label="Filter status buku" data-testid="filter-status">
         <button type="button" className={sisa === "" ? "on" : ""} onClick={() => setSisa("")} style={{ cursor: "pointer" }}>
           Semua <span className="tab-count">{books.length}</span>
@@ -93,7 +94,7 @@ export function Catalog({ books, slotsFull, isAdmin, lamaHari }: { books: Catalo
           <span className="tab-emoji" aria-hidden="true">📕 </span>Dipinjam <span className="tab-count">{jumlahDipinjam}</span>
         </button>
       </div>
-      </div>
+      </div>}
       <div className="tabs-scroll">
       <div className="tabs" role="tablist" aria-label="Filter kategori">
         <button type="button" className={cat === "" ? "on" : ""} onClick={() => setCat("")} style={{ cursor: "pointer" }}>
@@ -109,7 +110,7 @@ export function Catalog({ books, slotsFull, isAdmin, lamaHari }: { books: Catalo
       <p className="shelf-hint" data-testid="shelf-hint">
         {shown.length} buku
         {sisa === "tersedia" ? " siap dipinjam" : sisa === "dipinjam" ? " sedang dipegang orang" : ""}
-        {slotsFull ? " · slot pinjammu penuh, balikin dulu satu buku ya" : ""}
+        {!personal && slotsFull ? " · slot pinjammu penuh, balikin dulu satu buku ya" : ""}
       </p>
 
       {shown.length === 0 ? (
@@ -166,7 +167,7 @@ function Tile({ b, slotsFull, isAdmin, lamaHari }: { b: CatalogBook; slotsFull: 
         <div className="tile-cover">
           <BookCover book={b} size="md" />
           {b.mine && <span className="tile-mine">Dipinjam kamu</span>}
-          {!b.mine && out && (
+          {!b.ownerLabel && !b.mine && out && (
             <div className="tile-out">
               <span>Semua dipinjam</span>
             </div>
@@ -179,7 +180,7 @@ function Tile({ b, slotsFull, isAdmin, lamaHari }: { b: CatalogBook; slotsFull: 
         {b.pages ? ` · ${b.pages} hlm` : ""}
       </div>
       <div className="tile-badges">
-        {b.mine ? (
+        {b.ownerLabel ? <span className="chip">{b.ownerLabel}</span> : b.mine ? (
           <span className="chip amber">Kamu pinjam</span>
         ) : b.available > 0 ? (
           <span className="chip green">Tersedia {b.available}/{b.stock}</span>
@@ -193,13 +194,13 @@ function Tile({ b, slotsFull, isAdmin, lamaHari }: { b: CatalogBook; slotsFull: 
         </div>
       )}
       <div className="row">
-        <BorrowButton
+        {b.ownerLabel ? <Link className="btn sm ghost" href={`/buku/${b.id}`}>Detail</Link> : <BorrowButton
           bookId={b.id}
           title={b.title}
           lamaHari={lamaHari}
           disabled={b.mine || b.available < 1 || slotsFull}
           label={b.mine ? "Sedang dipinjam" : "Pinjam"}
-        />
+        />}
         {isAdmin && (
           <Link className="btn sm ghost" href="/admin/buku" aria-label={`Edit ${b.title}`}>
             Edit

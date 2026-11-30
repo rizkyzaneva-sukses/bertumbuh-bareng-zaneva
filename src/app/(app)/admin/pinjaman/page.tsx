@@ -1,3 +1,4 @@
+import { COMPANY_BOOKS } from "@/lib/book-access";
 import { prisma } from "@/lib/db";
 import { effectiveStatus } from "@/lib/loan-status";
 import { formatDateTimeWib, formatTanggalPendek, keyFromDbDate } from "@/lib/dates";
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminPinjaman() {
   const [active, recent, progresses, prompts] = await Promise.all([
-    prisma.loan.findMany({ where: { returnedAt: null }, include: { user: true, book: true }, orderBy: { dueDate: "asc" } }),
+    prisma.loan.findMany({ where: { returnedAt: null, book: COMPANY_BOOKS }, include: { user: true, book: true }, orderBy: { dueDate: "asc" } }),
     prisma.loan.findMany({ where: { returnedAt: { not: null } }, include: { user: true, book: true }, orderBy: { returnedAt: "desc" }, take: 20 }),
     prisma.readingProgress.findMany(),
     promptStats(),

@@ -4,6 +4,7 @@ import { borrowBook, effectiveStatus, returnLoan, AppError } from "@/lib/loans";
 import { runReminderJob, followUpText } from "@/lib/reminders";
 import { verifyReturnToken } from "@/lib/tokens";
 import { getDashboard } from "@/lib/stats";
+import { visibleBooks } from "@/lib/book-access";
 import { markFinished, renewLoan, saveProgress, RENEW_LIMIT } from "@/lib/reading";
 import { afterReturnText, ackFinishText, ackUnfinishedText, parseAnswer, pollPromptReplies, deliverPendingPrompts } from "@/lib/wa-prompts";
 import { seedAdmins, seedBooks, seedBooksOnce } from "@/lib/seed";
@@ -64,6 +65,52 @@ describe("seed", () => {
     await seedAdmins();
     const r = await prisma.user.findUniqueOrThrow({ where: { phone: "6281220210193" } });
     expect(r.passwordHash).toBe("baru");
+  });
+});
+
+describe("buku pribadi", () => {
+  async function koleksi() {
+    const { u, b } = await mk();
+    const other = await prisma.user.create({ data: { name: "Dita", phone: "62822222222", passwordHash: "x" } });
+    const privateBook = await prisma.book.create({ data: { ownerId: u.id, title: "Jurnal keluarga", author: "Penulis pribadi", pages: 24 } });
+    return { owner: u, other, company: b, privateBook };
+  }
+
+  it("rak berdasarkan penonton, pinjaman dan progres berdasarkan pemilik", async () => {
+    const { owner, other, privateBook: b } = await koleksi();
+    const admin = { id: other.id, role: "ADMIN" as const };
+    for (const [viewer, expected] of [[owner, 1], [other, 0], [admin, 1]] as const)
+      expect(await prisma.book.count({ where: { ...visibleBooks(viewer), id: b.id } })).toBe(expected);
+    await expect(borrowBook(owner.id, b.id)).rejects.toMatchObject({ code: "PRIVATE_BOOK" });
+    await expect(borrowBook(other.id, b.id)).rejects.toMatchObject({ status: 404 });
+    await expect(saveProgress(other.id, b.id, 10)).rejects.toMatchObject({ status: 404 });
+    await expect(markFinished(other.id, b.id)).rejects.toMatchObject({ status: 404 });
+    expect(await prisma.readingProgress.count()).toBe(0);
+    await saveProgress(owner.id, b.id, 12);
+    expect(await prisma.loan.count()).toBe(0);
+    expect((await runReminderJob({ now: wib("2026-11-20", "09:00") })).sent).toBe(0);
+    expect(await prisma.reminderLog.count()).toBe(0);
+    expect(await prisma.waPrompt.count()).toBe(0);
+    expect(waha.calls).toHaveLength(0);
+  });
+
+  it("ranking menghitung bacaan pribadi, judul mengikuti penonton dan katalog hanya perusahaan", async () => {
+    const { owner, other, company, privateBook: b } = await koleksi();
+    const now = wib("2026-11-20", "09:00");
+    await markFinished(owner.id, b.id, true, now);
+    for (const viewer of [owner, other, { ...other, role: "ADMIN" as const }]) {
+      const visible = viewer.id === owner.id || viewer.role === "ADMIN";
+      const title = visible ? b.title : "Buku pribadi";
+      const d = await getDashboard(now, viewer);
+      expect(d.totals).toMatchObject({ books: 1, copies: 1, finished: 1, todayPages: 24, reading: 0 });
+      expect(d.perBook.map((row) => [row.id, row.available])).toEqual([[company.id, 1]]);
+      expect(d.ranking[0]).toMatchObject({ userId: owner.id, finishedCount: 1, totalPagesRead: 24,
+        finished: [{ title }], todayBooks: [{ title, pages: 24 }] });
+      if (!visible) {
+        expect(JSON.stringify(d)).not.toContain(b.title);
+        expect(JSON.stringify(d)).not.toContain(b.author);
+      }
+    }
   });
 });
 

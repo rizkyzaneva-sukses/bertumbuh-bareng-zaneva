@@ -1,3 +1,6 @@
+import { PersonalBookForm } from "@/components/PersonalBookForm";
+import { visibleBooks } from "@/lib/book-access";
+import { ReadingControls } from "@/components/ReadingControls";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
@@ -24,7 +27,7 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
   const { id } = await params;
   const user = await requireUser();
 
-  const book = await prisma.book.findUnique({ where: { id } });
+  const book = await prisma.book.findUnique({ where: { ...visibleBooks(user), id }, include: { owner: { select: { name: true, phone: true } } } });
   if (!book) notFound();
   // Buku arsip tidak ada di rak, jadi anggota yang menyimpan URL lamanya tidak
   // boleh tetap membuka halaman detail + tombol pinjamnya. Admin tetap bisa
@@ -80,7 +83,7 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
           </p>
           <div className="row" style={{ marginBottom: 10 }}>
             {book.category ? <span className="chip accent">{book.category}</span> : null}
-            {mine ? (
+            {book.owner ? <span className="chip">Pribadi{user.role === "ADMIN" && ` · ${book.owner.name || displayPhone(book.owner.phone)}`}</span> : mine ? (
               <span className="chip amber">Kamu pinjam</span>
             ) : available > 0 ? (
               <span className="chip green">Tersedia {available}/{book.stock}</span>
@@ -89,14 +92,15 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
             )}
           </div>
 
-          <BorrowButton
+          {book.ownerId === user.id && <PersonalBookForm ownerId={user.id} book={{ id, title: book.title, author: book.author, pages: book.pages }} />}
+          {!book.ownerId && <BorrowButton
             bookId={book.id}
             title={book.title}
             lamaHari={lamaPinjam}
             disabled={mine || available < 1 || slotsFull}
             label={mine ? "Sedang dipinjam" : available < 1 ? "Habis" : "Pinjam buku ini"}
-          />
-          {slotsFull && !mine ? (
+          />}
+          {!book.ownerId && slotsFull && !mine ? (
             <p className="muted" style={{ fontSize: ".82rem", margin: "6px 0 0" }}>
               Slot pinjammu penuh (maks {MAX_ACTIVE_LOANS}). Balikin dulu satu buku.
             </p>
@@ -123,7 +127,8 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
         </div>
       ) : null}
 
-      {myProgress && totalPages ? (
+      {book.ownerId === user.id && <div className="card"><ReadingControls bookId={id} title={book.title} totalPages={book.pages} lastPage={myProgress?.lastPage ?? 0} finished={finished} /></div>}
+      {!book.ownerId && myProgress && totalPages ? (
         <div className="card" style={{ marginTop: 14 }}>
           <b>{finished ? "Sudah selesai dibaca" : "Progres bacamu"}</b>
           <p className="muted" style={{ margin: "4px 0 0" }}>
@@ -140,9 +145,9 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
         </p>
       </div>
 
-      <p className="muted" style={{ fontSize: ".78rem", marginTop: 14 }}>
+      {!book.ownerId && <p className="muted" style={{ fontSize: ".78rem", marginTop: 14 }}>
         Pinjam {lamaPinjam} hari kerja (Ahad tidak dihitung) · stok {book.stock} eksemplar
-      </p>
+      </p>}
     </>
   );
 }
