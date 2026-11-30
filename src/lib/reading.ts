@@ -196,8 +196,13 @@ export async function recordReading(
   * Simpan halaman terakhir yang dibaca.
   *
   * `lastPage` di-clamp ke 0..totalHalaman supaya angka salah ketik (mis. 9999)
-  * tidak membuat progres mustahil. Kalau halaman terakhir == total halaman,
-  * otomatis dianggap SELESAI — supaya orang tidak perlu klik dua kali.
+  * tidak membuat progres mustahil.
+  *
+  * Kalau jumlah halaman buku diketahui, STATUS MENGIKUTI ANGKA HALAMAN: sampai
+  * halaman terakhir = SELESAI (orang tidak perlu klik dua kali), kurang dari
+  * itu = belum tuntas. Bos: "selesai baca = sesuai jumlah halaman bukunya" —
+  * jadi tidak boleh ada "✓ Selesai" yang berhenti di halaman 150 dari 300.
+  * Buku tanpa jumlah halaman tidak bisa ditebak dari angka, statusnya dibiarkan.
   *
   * Setiap panggilan juga mencatat SELISIH halaman ke log harian. Bos: karyawan
   * cukup mencatat "hari ini sampai halaman sekian", besok "sampai halaman
@@ -211,7 +216,8 @@ export async function recordReading(
    const total = book.pages ?? null;
    const page = Number.isFinite(lastPage) ? Math.max(0, Math.trunc(lastPage)) : 0;
    const clamped = total ? Math.min(page, total) : page;
-   const done = total ? clamped >= total : false;
+   // null = jumlah halaman tidak diketahui → status tidak disentuh.
+   const done = total ? clamped >= total : null;
 
    // Posisi SEBELUM diupdate — dasar hitung delta harian. Dibaca di dalam
    // transaksi yang sama supaya dua tab yang mencatat bersamaan tidak
@@ -219,8 +225,9 @@ export async function recordReading(
    const saved = await prisma.$transaction(async (tx) => {
      const before = await tx.readingProgress.findUnique({
        where: { userId_bookId: { userId, bookId } },
-       select: { lastPage: true },
+       select: { lastPage: true, status: true },
      });
+     const wasDone = before?.status === "SELESAI";
 
      const row = await tx.readingProgress.upsert({
        where: { userId_bookId: { userId, bookId } },
@@ -235,9 +242,13 @@ export async function recordReading(
        update: {
          lastPage: clamped,
          totalPages: total,
-         // Jangan turunkan status yang sudah SELESAI jadi SEDANG_DIBACA hanya
-         // karena orangnya memperbaiki angka halaman.
-         ...(done ? { status: "SELESAI" as const, finishedAt: now } : {}),
+         ...(done === true
+           ? // Sudah selesai sebelumnya → tanggal selesainya JANGAN digeser
+             // hanya karena angkanya disimpan ulang.
+             { status: "SELESAI" as const, ...(wasDone ? {} : { finishedAt: now }) }
+           : done === false
+             ? { status: "SEDANG_DIBACA" as const, finishedAt: null }
+             : {}),
        },
      });
 
@@ -248,27 +259,44 @@ export async function recordReading(
    return saved.row;
  }
 
-/** Tandai beres baca (atau batalkan kalau `done = false`). */
+/**
+ * Tandai beres baca (atau batalkan kalau `done = false`).
+ *
+ * Beres baca = halaman terakhir DILOMPATKAN ke jumlah halaman buku, dan sisa
+ * halaman yang dilompati ikut masuk log harian. Tanpa itu, orang yang klik
+ * "Beres baca" dari halaman 100/300 tidak tercatat membaca 200 halaman hari itu.
+ */
 export async function markFinished(userId: string, bookId: string, done = true, now = new Date()) {
   const book = await prisma.book.findUnique({ where: { id: bookId }, select: { id: true, pages: true } });
   if (!book) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
-  return prisma.readingProgress.upsert({
-    where: { userId_bookId: { userId, bookId } },
-    create: {
-      userId,
-      bookId,
-      lastPage: done && book.pages ? book.pages : 0,
-      totalPages: book.pages ?? null,
-      status: done ? "SELESAI" : "SEDANG_DIBACA",
-      finishedAt: done ? now : null,
-    },
-    update: done
-      ? {
-          status: "SELESAI",
-          finishedAt: now,
-          ...(book.pages ? { lastPage: book.pages } : {}),
-        }
-      : { status: "SEDANG_DIBACA", finishedAt: null },
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.readingProgress.findUnique({
+      where: { userId_bookId: { userId, bookId } },
+      select: { lastPage: true, status: true },
+    });
+    const row = await tx.readingProgress.upsert({
+      where: { userId_bookId: { userId, bookId } },
+      create: {
+        userId,
+        bookId,
+        lastPage: done && book.pages ? book.pages : 0,
+        totalPages: book.pages ?? null,
+        status: done ? "SELESAI" : "SEDANG_DIBACA",
+        finishedAt: done ? now : null,
+      },
+      update: done
+        ? {
+            status: "SELESAI",
+            // Diklik ulang saat sudah selesai → tanggal selesai tetap.
+            ...(before?.status === "SELESAI" ? {} : { finishedAt: now }),
+            totalPages: book.pages ?? null,
+            ...(book.pages ? { lastPage: book.pages } : {}),
+          }
+        : { status: "SEDANG_DIBACA", finishedAt: null },
+    });
+    const from = before?.lastPage ?? 0;
+    if (done && book.pages && book.pages > from) await recordReading(userId, bookId, from, book.pages, now, tx);
+    return row;
   });
 }
 

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 
@@ -42,6 +42,9 @@ export function ReadingControls({
   compact?: boolean;
 }) {
   const router = useRouter();
+  // Buku yang sama bisa tampil dua kali di satu halaman (mis. Riwayat: kartu
+  // "Sedang kupinjam" + "Selesai"), jadi id input tidak boleh cuma dari bookId.
+  const inputId = useId();
   const [page, setPage] = useState(String(lastPage || ""));
   // Ikuti angka dari server setelah router.refresh() (mis. "Beres baca" yang
   // melompatkan halaman ke total) — tanpa ini input masih menampilkan angka lama.
@@ -53,6 +56,15 @@ export function ReadingControls({
     const n = Number(page);
     if (!Number.isFinite(n) || n < 0) return setMsg({ ok: false, text: "Isi angka halaman yang benar." });
     if (totalPages && n > totalPages) return setMsg({ ok: false, text: `Maksimal ${totalPages} halaman.` });
+    // Selesai = sampai halaman terakhir. Menurunkan angkanya berarti bukunya
+    // kembali "belum tuntas" — tanya dulu supaya tidak terjadi karena salah ketik.
+    if (
+      finished &&
+      totalPages &&
+      n < totalPages &&
+      !confirm(`Halaman ${n} belum halaman terakhir (${totalPages}). Tanda selesai buku ini akan dilepas. Lanjut?`)
+    )
+      return;
     setBusy(true);
     const r = await api<{ progress?: { lastPage: number; percent: number; status: string } }>("/api/progress", "POST", {
       bookId,
@@ -66,7 +78,9 @@ export function ReadingControls({
       text:
         p.status === "SELESAI" && !finished
           ? "Tercatat — buku ini selesai dibaca! 🎉"
-          : `Tersimpan di halaman ${p.lastPage}${totalPages ? ` (${p.percent}%)` : ""}`,
+          : finished && p.status !== "SELESAI"
+            ? `Tersimpan di halaman ${p.lastPage} (${p.percent}%) — tanda selesai dilepas.`
+            : `Tersimpan di halaman ${p.lastPage}${totalPages ? ` (${p.percent}%)` : ""}`,
     });
     router.refresh();
   }
@@ -84,21 +98,22 @@ export function ReadingControls({
     <div style={{ marginTop: 8 }} data-testid={compact ? "progress-compact" : "progress"}>
       {finished && (
         <div className="row between" style={{ marginBottom: 6 }}>
-          <span className="chip green">✓ Selesai dibaca</span>
+          {/* Versi ringkas dipakai di kartu yang sudah punya chip "✓ Selesai". */}
+          {compact ? <span /> : <span className="chip green">✓ Selesai dibaca</span>}
           <button className="btn sm ghost" disabled={busy} onClick={() => toggleDone(false)} data-testid="unfinish">
-            Batalkan
+            Batalkan selesai
           </button>
         </div>
       )}
       {/* Input halaman TETAP tampil walau sudah selesai: angka halamannya masih
           perlu bisa dibetulkan (salah ketik, atau buku tanpa jumlah halaman
           yang ditandai beres di halaman 0). */}
-      <label className="small muted" htmlFor={`pg-${bookId}`}>
+      <label className="small muted" htmlFor={inputId}>
         Terakhir halaman
       </label>
       <div className="row page-entry">
         <input
-          id={`pg-${bookId}`}
+          id={inputId}
           inputMode="numeric"
           type="number"
           min={0}

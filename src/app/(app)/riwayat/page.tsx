@@ -216,6 +216,19 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
                   <span className="chip green">✓ Selesai</span>
                 </div>
                 <ProgressBar percent={100} />
+                {/* Halamannya bisa dibetulkan langsung dari sini. Buku yang masih
+                    dipinjam sudah punya input di kartu "Sedang kupinjam" — jangan
+                    tampil dua kali kalau kartu itu juga sedang terlihat. */}
+                {(b.where === "Sudah dikembalikan" || !tampilDipinjam) && (
+                  <ReadingControls
+                    bookId={b.id}
+                    title={b.title}
+                    totalPages={b.total}
+                    lastPage={b.lastPage}
+                    finished
+                    compact
+                  />
+                )}
               </div>
             ))
           )}

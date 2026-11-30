@@ -360,6 +360,54 @@ describe("dashboard", () => {
     expect(d2.ranking.map((r) => [r.name, r.finishedCount])).toEqual([["Dewi", 1]]);
   });
 
+  it("beres baca = halaman ikut jumlah halaman buku, sisa halamannya masuk log harian", async () => {
+    const u = await prisma.user.create({ data: { name: "Rani", phone: "6281000000020", passwordHash: "x" } });
+    const b = await prisma.book.create({ data: { title: "Tiga Ratus", author: "Q", pages: 300, stock: 1 } });
+    const t0 = wib("2026-11-16", "09:00");
+    await saveProgress(u.id, b.id, 100, t0);
+    await markFinished(u.id, b.id, true, t0);
+
+    const p = await prisma.readingProgress.findUniqueOrThrow({ where: { userId_bookId: { userId: u.id, bookId: b.id } } });
+    expect(p).toMatchObject({ lastPage: 300, totalPages: 300, status: "SELESAI" });
+    // 100 dicatat manual + 200 sisa yang dilompati "Beres baca".
+    const log = await prisma.readingLog.findFirstOrThrow({ where: { userId: u.id, bookId: b.id } });
+    expect(log).toMatchObject({ pagesRead: 300, lastPage: 300 });
+
+    // Diklik ulang: tidak menambah halaman, tanggal selesai tidak bergeser.
+    await markFinished(u.id, b.id, true, wib("2026-11-17", "09:00"));
+    const again = await prisma.readingProgress.findUniqueOrThrow({ where: { id: p.id } });
+    expect(again.finishedAt).toEqual(p.finishedAt);
+    expect(await prisma.readingLog.count({ where: { userId: u.id, bookId: b.id } })).toBe(1);
+  });
+
+  it("halaman buku yang sudah selesai bisa diedit: turun = tanda selesai dilepas", async () => {
+    const u = await prisma.user.create({ data: { name: "Sari", phone: "6281000000021", passwordHash: "x" } });
+    const b = await prisma.book.create({ data: { title: "Dua Ratus", author: "Q", pages: 200, stock: 1 } });
+    const t0 = wib("2026-11-16", "09:00");
+    await saveProgress(u.id, b.id, 200, t0);
+    const done = await prisma.readingProgress.findUniqueOrThrow({ where: { userId_bookId: { userId: u.id, bookId: b.id } } });
+    expect(done.status).toBe("SELESAI");
+
+    // Disimpan ulang di halaman terakhir: tetap selesai, tanggalnya tetap.
+    await saveProgress(u.id, b.id, 200, wib("2026-11-18", "09:00"));
+    const same = await prisma.readingProgress.findUniqueOrThrow({ where: { id: done.id } });
+    expect(same.status).toBe("SELESAI");
+    expect(same.finishedAt).toEqual(done.finishedAt);
+
+    // Ternyata baru sampai 150 → bukan "selesai di halaman 150 dari 200".
+    await saveProgress(u.id, b.id, 150, wib("2026-11-18", "10:00"));
+    const fixed = await prisma.readingProgress.findUniqueOrThrow({ where: { id: done.id } });
+    expect(fixed).toMatchObject({ lastPage: 150, status: "SEDANG_DIBACA", finishedAt: null });
+  });
+
+  it("buku tanpa jumlah halaman: edit halaman tidak mengubah status selesai", async () => {
+    const { u, b } = await mk(); // pages = null
+    await markFinished(u.id, b.id, true, wib("2026-11-16", "09:00"));
+    await saveProgress(u.id, b.id, 180, wib("2026-11-16", "10:00"));
+    const p = await prisma.readingProgress.findUniqueOrThrow({ where: { userId_bookId: { userId: u.id, bookId: b.id } } });
+    expect(p).toMatchObject({ lastPage: 180, status: "SELESAI" });
+  });
+
   it("halaman di-clamp ke jumlah halaman buku (angka salah ketik tidak merusak data)", async () => {
     const u = await prisma.user.create({ data: { name: "Eka", phone: "6281000000010", passwordHash: "x" } });
     const b = await prisma.book.create({ data: { title: "Tipis", author: "Z", pages: 100, stock: 1 } });

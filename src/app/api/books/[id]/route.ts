@@ -12,6 +12,14 @@ export const PATCH = handler<{ id: string }>({ admin: true }, async (req, { para
     if (data.stock < active) throw new AppError("STOCK", `Stok tidak boleh di bawah jumlah yang sedang dipinjam (${active}).`, 409);
   }
   const updated = await prisma.book.update({ where: { id: params.id }, data: { ...data, pages: data.pages === undefined ? undefined : data.pages } });
+  // Jumlah halaman dibetulkan admin → yang sudah SELESAI ikut ke halaman
+  // terakhir yang baru, supaya tidak tampil "selesai di halaman 200 dari 250".
+  if (updated.pages && updated.pages !== book.pages) {
+    await prisma.readingProgress.updateMany({
+      where: { bookId: book.id, status: "SELESAI" },
+      data: { lastPage: updated.pages, totalPages: updated.pages },
+    });
+  }
   return json({ ok: true, book: updated });
 });
 
