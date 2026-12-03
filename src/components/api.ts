@@ -2,7 +2,7 @@
 
 export async function api<T = Record<string, unknown>>(
   url: string,
-  method: "GET" | "POST" | "PATCH" | "DELETE" = "POST",
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE" = "POST",
   body?: unknown,
 ): Promise<{ ok: boolean; error?: string; code?: string } & T> {
   try {

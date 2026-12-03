@@ -100,6 +100,7 @@ model User {
   bookRequests       BookRequest[]
   pushSubscriptions  PushSubscription[]
   readingLogs        ReadingLog[]
+  teamMember         TeamMember?
 }
 
 model Book {
@@ -339,4 +340,105 @@ model PushSubscription {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// ============================================================================
+/// LOMBA KELOMPOK — Bos: *"App buku klo bikin kelompok bagus nih. Tiap
+/// kelompok nanti bisa berlomba, tim yg bolong dihukum, tim yg lolos kasih reward."*
+///
+/// Satu orang = satu tim (relasi 1-1 lewat `TeamMember.userId @unique`), karena
+/// anggota yang pindah-pindah tim membuat papan lomba tidak bisa dipercaya:
+/// poin tim lama ikut terbawa ke tim baru.
+///
+/// Tim TIDAK menyimpan poin. Semua angka (halaman, hari bolong, status lolos)
+/// dihitung dari `ReadingLog` + `TeamDayTarget` saat dibaca. Alasannya sama
+/// seperti dashboard: kalau poin disimpan, satu koreksi bacaan lama membuat
+/// skor tim basi dan tidak ada cara memperbaikinya tanpa hitung ulang semua.
+/// Yang disimpan hanya KEPUTUSAN (siapa anggota tim mana) dan KEBIJAKAN
+/// (target harian, poin, hadiah, hukuman) — bukan hasil hitungan.
+/// ============================================================================
+model Team {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  /// Emoji/penanda singkat supaya papan lomba mudah dibedakan di HP.
+  emoji       String   @default("")
+  /// Warna aksen untuk kartu tim (nama CSS, mis. "green" | "amber" | "red").
+  color       String   @default("accent")
+  /// Nonaktif = tim bubar/tidak ikut lomba. Riwayatnya tetap ada.
+  active      Boolean  @default(true)
+  /// Target halaman per orang per hari. Ini kebijakan TIM, bukan global:
+  /// tim ringan boleh 5 hlm, tim berat 20 hlm. 0 = ikut target global.
+  dailyTarget Int      @default(0)
+  /// Poin yang dikurangi kalau ada anggota bolong (tidak mencapai target).
+  penalty     Int      @default(0)
+  /// Poin yang didapat kalau SEMUA anggota lolos target hari itu.
+  reward      Int      @default(0)
+  /// Teks bebas: hadiah apa yang dijanjikan untuk tim yang lolos.
+  prize       String   @default("")
+  /// Teks bebas: hukuman apa untuk tim yang bolong.
+  punishment  String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  members     TeamMember[]
+  dayTargets  TeamDayTarget[]
+
+  @@index([active])
+}
+
+/// Satu baris per orang. `userId @unique` = satu orang hanya boleh di SATU tim.
+model TeamMember {
+  id       String   @id @default(cuid())
+  teamId   String
+  userId   String   @unique
+  /// Kapten tim. Hanya penanda; hak mengubah tim tetap milik admin.
+  isLeader Boolean  @default(false)
+  joinedAt DateTime @default(now())
+  team     Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+}
+
+/// Target halaman untuk SATU tim pada SATU tanggal.
+///
+/// Kenapa per tanggal, bukan satu angka di `Team.dailyTarget`: Bos sering
+/// mengubah target di tengah minggu ("hari ini targetnya 10 aja, banyak yang
+/// sibuk"). Kalau yang disimpan cuma satu angka, mengubahnya hari ini ikut
+/// mengubah penilaian hari-hari sebelumnya — tim yang sudah menang jadi
+/// terlihat bolong. Baris di sini mengunci target pada saat hari itu berjalan.
+/// `dailyTarget` di Team dipakai sebagai nilai awal saat hari baru dibuat.
+model TeamDayTarget {
+  id       String   @id @default(cuid())
+  teamId   String
+  /// Tanggal kalender WIB "YYYY-MM-DD" — sama formatnya dengan ReadingLog.dayKey.
+  dayKey   String
+  target   Int      @default(0)
+  /// Tim dinyatakan libur hari itu (mis. tanggal merah). Libur bukan bolong.
+  offDay   Boolean  @default(false)
+  /// Catatan admin: alasan target diubah / hari diliburkan.
+  note     String   @default("")
+  team     Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, dayKey])
+  @@index([dayKey])
+}
+
+/// Kebijakan lomba yang berlaku untuk SEMUA tim. Disimpan di tabel sendiri
+/// (bukan di `Setting` yang berupa string) karena isinya angka + tanggal dan
+/// selalu dibaca sebagai satu kesatuan saat menghitung papan lomba.
+/// Baris tunggal: `id` selalu "default".
+model TeamContest {
+  id          String   @id @default("default")
+  /// Tanggal mulai lomba (WIB). Hari sebelum ini tidak dinilai.
+  startKey    String
+  /// Tanggal akhir lomba. Kosong = masih berjalan.
+  endKey      String   @default("")
+  /// Target halaman global, dipakai bila tim tidak punya target sendiri.
+  dailyTarget Int      @default(10)
+  /// Hanya hitung hari kerja (Ahad libur). false = semua hari dinilai.
+  weekdaysOnly Boolean @default(false)
+  /// Papan lomba dibuka untuk anggota (bukan cuma admin).
+  visible     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

@@ -11,6 +11,7 @@ import { ReadingControls, RenewButton, ProgressBar } from "@/components/ReadingC
 import { BookCover } from "@/components/BookCover";
 import { addDays, jakartaKey } from "@/lib/dates";
 import { getLoanWorkingDays } from "@/lib/settings";
+import { myTeamStatus } from "@/lib/kelompok";
 
 /** Buku dianggap "baru" selama 7 hari sejak masuk rak. */
 const BARU_HARI = 7;
@@ -18,13 +19,17 @@ const BARU_HARI = 7;
 export default async function Beranda() {
   const user = await requireUser();
   const baruSejak = new Date(addDays(jakartaKey(new Date()), -(BARU_HARI - 1)) + "T00:00:00Z");
-  const [loans, ringkas, prog, lanjut, baru, lamaPinjam] = await Promise.all([
+  const [loans, ringkas, prog, lanjut, baru, lamaPinjam, tim] = await Promise.all([
     prisma.loan.findMany({ where: { userId: user.id }, include: { book: true }, orderBy: { borrowedAt: "desc" } }),
     getRingkasanBeranda(user.id),
     progressMap(user.id),
     unfinishedFor(user.id),
     prisma.book.findMany({ where: { createdAt: { gte: baruSejak }, archivedAt: null }, orderBy: { createdAt: "desc" }, take: 12 }),
     getLoanWorkingDays(),
+    // Status tim untuk kartu lomba di Beranda. Gagal baca kelompok TIDAK boleh
+    // menggagalkan Beranda — kalau tabel belum ada / lomba belum diatur,
+    // anggaplah tidak punya tim.
+    myTeamStatus(user.id).catch(() => null),
   ]);
   const active = loans.filter((l) => !l.returnedAt);
   const done = loans.filter((l) => l.returnedAt);
@@ -75,6 +80,50 @@ export default async function Beranda() {
             ))}
           </div>
         </>
+      )}
+
+      {/* Kartu tim — hanya muncul kalau orangnya sudah masuk kelompok dan
+          papannya dibuka. Ditaruh di atas "Pinjaman saya" karena ini yang
+          ditagih tiap hari (target harian), bukan pinjaman. */}
+      {tim && (
+        <Link
+          href="/kelompok"
+          className="card"
+          style={{ display: "block", color: "inherit", textDecoration: "none" }}
+          data-testid="kartu-tim"
+        >
+          <div className="row between">
+            <div style={{ minWidth: 0 }}>
+              <b style={{ fontSize: "1rem" }}>
+                {tim.team.emoji ? `${tim.team.emoji} ` : ""}
+                {tim.team.name}
+              </b>
+              <div className="small muted">
+                Peringkat {tim.rank} dari {tim.totalTeams} · {tim.team.points >= 0 ? "+" : ""}
+                {tim.team.points} poin
+              </div>
+            </div>
+            {tim.today && (
+              <span
+                className={`chip ${
+                  tim.today.status === "LOLOS" ? "green" : tim.today.status === "LIBUR" ? "" : "red"
+                }`}
+                style={{ flex: "none" }}
+              >
+                {tim.today.status === "LOLOS"
+                  ? `✓ ${tim.today.pages}/${tim.today.target}`
+                  : tim.today.status === "LIBUR"
+                    ? "libur"
+                    : `bolong ${tim.today.pages}/${tim.today.target}`}
+              </span>
+            )}
+          </div>
+          {tim.today && tim.today.status === "BOLONG" && (
+            <div className="small" style={{ marginTop: 6, color: "var(--red)" }}>
+              Kurang {Math.abs(tim.today.gap)} halaman lagi untuk lolos hari ini — tim kamu bergantung pada ini.
+            </div>
+          )}
+        </Link>
       )}
 
       <h2>Pinjaman saya</h2>
