@@ -23,7 +23,14 @@ export type AdminBook = {
 };
 
 /** Kategori baku — sengaja daftar tetap supaya rak tidak pecah jadi puluhan label. */
-import { CATEGORIES } from "@/lib/categories";
+import { CATEGORIES, categoriesInUse } from "@/lib/categories";
+import {
+  buildExportUrl,
+  EMPTY_CATEGORY_FILTER,
+  exportMatchesFilter,
+  type ExportKind,
+  type ExportScope,
+} from "@/lib/book-export";
 export { CATEGORIES };
 
 const MAX_COVER_MB = 2;
@@ -177,9 +184,125 @@ function BookForm({ initial, owners, onDone, onCancel }: { owners: Owner[]; init
   );
 }
 
+function ExportBooksCard({
+  allBooks,
+  categories,
+  hasUncategorized,
+  initialKind,
+  initialCategory,
+  initialScope,
+  searchQuery,
+  onClose,
+}: {
+  allBooks: AdminBook[];
+  categories: string[];
+  hasUncategorized: boolean;
+  initialKind: ExportKind;
+  initialCategory: string;
+  initialScope: ExportScope;
+  searchQuery: string;
+  onClose: () => void;
+}) {
+  const [exportKind, setExportKind] = useState<ExportKind>(initialKind);
+  const [exportCategory, setExportCategory] = useState(initialCategory);
+  const [exportScope, setExportScope] = useState<ExportScope>(initialScope);
+  const [includeSearch, setIncludeSearch] = useState(Boolean(searchQuery.trim()));
+
+  const activeQ = includeSearch ? searchQuery.trim() : "";
+  const filter = { kind: exportKind, category: exportCategory, scope: exportScope, q: activeQ };
+  const matchedCount = allBooks.filter((b) =>
+    exportMatchesFilter(
+      {
+        ownerId: b.ownerId,
+        category: b.category,
+        title: b.title,
+        author: b.author,
+        archivedAt: b.archivedAt ?? null,
+      },
+      filter,
+    ),
+  ).length;
+  const href = buildExportUrl(filter);
+
+  return (
+    <div className="card" data-testid="export-books-card">
+      <h2>Unduh daftar buku</h2>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Format CSV — bisa langsung dibuka di Excel atau Google Sheets. Memuat judul, penulis, jenis (Perusahaan / Milik Pribadi), pemilik, kategori, status, stok, dan kondisi.
+      </p>
+      <div className="grid cols2">
+        <label className="field" style={{ minWidth: 0 }}>
+          Jenis buku
+          <select
+            value={exportKind}
+            onChange={(e) => setExportKind(e.target.value as ExportKind)}
+            data-testid="export-kind"
+          >
+            <option value="">Semua jenis</option>
+            <option value="perusahaan">Perusahaan</option>
+            <option value="pribadi">Milik pribadi</option>
+          </select>
+        </label>
+        <label className="field" style={{ minWidth: 0 }}>
+          Kategori
+          <select
+            value={exportCategory}
+            onChange={(e) => setExportCategory(e.target.value)}
+            data-testid="export-category"
+          >
+            <option value="">Semua kategori</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            {hasUncategorized && <option value={EMPTY_CATEGORY_FILTER}>Tanpa kategori</option>}
+          </select>
+        </label>
+      </div>
+      <label className="field">
+        Status buku
+        <select
+          value={exportScope}
+          onChange={(e) => setExportScope(e.target.value as ExportScope)}
+          data-testid="export-scope"
+        >
+          <option value="rak">Di rak saja</option>
+          <option value="arsip">Arsip saja</option>
+          <option value="semua">Semua (di rak &amp; arsip)</option>
+        </select>
+      </label>
+      {searchQuery.trim() && (
+        <label className="row small" style={{ marginBottom: 12, cursor: "pointer", fontWeight: 600 }}>
+          <input
+            type="checkbox"
+            checked={includeSearch}
+            onChange={(e) => setIncludeSearch(e.target.checked)}
+            style={{ width: 18, minHeight: 18, margin: 0 }}
+            data-testid="export-include-search"
+          />
+          <span>Sertakan kata pencarian &ldquo;{searchQuery.trim()}&rdquo;</span>
+        </label>
+      )}
+      <p className="small muted" data-testid="export-count">
+        {matchedCount > 0 ? `${matchedCount} buku siap diunduh.` : "Tidak ada buku yang cocok dengan filter ini."}
+      </p>
+      <div className="row">
+        {matchedCount > 0 ? (
+          <a className="btn" href={href} download data-testid="download-books-csv">
+            Unduh CSV ({matchedCount} buku)
+          </a>
+        ) : (
+          <button type="button" className="btn" disabled data-testid="download-books-csv">
+            Unduh CSV (0 buku)
+          </button>
+        )}
+        <button type="button" className="btn ghost" onClick={onClose}>Tutup</button>
+      </div>
+    </div>
+  );
+}
+
 export function AdminBooks({ books, owners, archived = [], totalIssues = 0 }: { owners: Owner[]; books: AdminBook[]; archived?: AdminBook[]; totalIssues?: number }) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
@@ -189,9 +312,18 @@ export function AdminBooks({ books, owners, archived = [], totalIssues = 0 }: { 
   // tercampur dengan koleksi aktif — dan supaya jumlah arsip terlihat jelas.
   const [tab, setTab] = useState<"rak" | "arsip">("rak");
   const list = tab === "rak" ? books : archived;
-  const [kind, setKind] = useState("");
+  const allBooks = [...books, ...archived];
+  const [kind, setKind] = useState<ExportKind>("");
+  const [category, setCategory] = useState("");
   const ownerNames = new Map(owners.map((u) => [u.id, u.name]));
-  const filtered = list.filter((b) => !kind || (b.ownerId ? "pribadi" : "perusahaan") === kind);
+  const usedCategories = categoriesInUse(allBooks.map((b) => b.category));
+  const hasUncategorized = allBooks.some((b) => !b.category.trim());
+  const filtered = list.filter((b) => {
+    if (kind && (b.ownerId ? "pribadi" : "perusahaan") !== kind) return false;
+    if (category === EMPTY_CATEGORY_FILTER) return !b.category.trim();
+    if (category && b.category !== category) return false;
+    return true;
+  });
   const shown = filtered.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q.toLowerCase()));
   const bermasalah = books.filter((b) => b.issues && (b.issues.ringan + b.issues.berat + b.issues.hilang) > 0);
   const tanpaSampul = filtered.filter((b) => !b.coverUrl).length;
@@ -224,14 +356,60 @@ export function AdminBooks({ books, owners, archived = [], totalIssues = 0 }: { 
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
-        <input style={{ flex: 1 }} type="search" placeholder="Cari buku…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn" onClick={() => setAdding(!adding)} data-testid="toggle-add-book">{adding ? "Tutup" : "+ Tambah buku"}</button>
+        <input style={{ flex: 1, minWidth: 160 }} type="search" placeholder="Cari buku…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => {
+            setExporting((v) => !v);
+            setAdding(false);
+          }}
+          data-testid="toggle-export-books"
+        >
+          {exporting ? "Tutup unduh" : "Unduh daftar"}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            setAdding((v) => !v);
+            setExporting(false);
+          }}
+          data-testid="toggle-add-book"
+        >
+          {adding ? "Tutup" : "+ Tambah buku"}
+        </button>
       </div>
-      <label className="field">Jenis buku
-        <select value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="">Semua jenis</option><option value="perusahaan">Perusahaan</option><option value="pribadi">Pribadi</option>
-        </select>
-      </label>
+      <div className="grid cols2">
+        <label className="field" style={{ minWidth: 0 }}>
+          Jenis buku
+          <select value={kind} onChange={(e) => setKind(e.target.value as ExportKind)} data-testid="filter-kind">
+            <option value="">Semua jenis</option>
+            <option value="perusahaan">Perusahaan</option>
+            <option value="pribadi">Milik pribadi</option>
+          </select>
+        </label>
+        <label className="field" style={{ minWidth: 0 }}>
+          Kategori
+          <select value={category} onChange={(e) => setCategory(e.target.value)} data-testid="filter-category">
+            <option value="">Semua kategori</option>
+            {usedCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+            {hasUncategorized && <option value={EMPTY_CATEGORY_FILTER}>Tanpa kategori</option>}
+          </select>
+        </label>
+      </div>
+      {exporting && (
+        <ExportBooksCard
+          allBooks={allBooks}
+          categories={usedCategories}
+          hasUncategorized={hasUncategorized}
+          initialKind={kind}
+          initialCategory={category}
+          initialScope={tab}
+          searchQuery={q}
+          onClose={() => setExporting(false)}
+        />
+      )}
       {adding && <div className="card"><h2>Buku baru</h2><BookForm owners={owners} onDone={() => { setAdding(false); router.refresh(); }} onCancel={() => setAdding(false)} /></div>}
       {err && <div className="err" role="alert">{err}</div>}
       {note && <div className="ok" role="status" data-testid="arsip-note">{note}</div>}

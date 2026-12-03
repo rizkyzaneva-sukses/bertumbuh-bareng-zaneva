@@ -375,6 +375,59 @@ describe("alur end-to-end lewat HTTP", () => {
     expect(await prisma.waPrompt.count({ where: { bookId: id, answeredAt: null } })).toBe(0);
   });
 
+  it("admin dapat mengunduh daftar buku CSV terfilter jenis, kategori, dan status; anggota ditolak", async () => {
+    expect((await budi.req("/api/admin/books/export")).status).toBe(403);
+    expect((await new Client().req("/api/admin/books/export")).status).toBe(401);
+
+    // Tambah 1 buku pribadi berkategori Parenting + 1 buku perusahaan diarsipkan untuk menguji semua filter
+    const priv = await admin.api("/api/books", "POST", {
+      title: "Panduan Ekspor Pribadi",
+      author: "Sinta",
+      category: "Parenting",
+      pages: 145,
+      ownerId: ids.sinta,
+    });
+    expect(priv.status).toBe(201);
+    const arch = await admin.api("/api/books", "POST", {
+      title: "Arsip Ekspor Perusahaan",
+      author: "Penulis Arsip",
+      category: "Keuangan",
+      stock: 2,
+      ownerId: null,
+    });
+    expect(arch.status).toBe(201);
+    expect((await admin.api(`/api/books/${arch.body.book.id}/archive`, "POST", { archived: true })).status).toBe(200);
+
+    const onlyPribadi = await admin.req("/api/admin/books/export?kind=pribadi&scope=rak");
+    expect(onlyPribadi.status).toBe(200);
+    expect(onlyPribadi.headers.get("content-type")).toContain("text/csv");
+    expect(onlyPribadi.headers.get("cache-control")).toBe("private, no-store");
+    expect(onlyPribadi.headers.get("content-disposition")).toContain("daftar-buku-pribadi-");
+    const pribadiBuf = new Uint8Array(await onlyPribadi.arrayBuffer());
+    expect(Array.from(pribadiBuf.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const pribadiText = new TextDecoder("utf-8").decode(pribadiBuf);
+    expect(pribadiText).toContain("Panduan Ekspor Pribadi,Sinta,Milik Pribadi,Sinta Dewi,Parenting,Di rak,145");
+    expect(pribadiText).not.toContain(",Perusahaan,");
+
+    const onlyPerusahaan = await admin.req("/api/admin/books/export?kind=perusahaan&scope=rak");
+    const perusahaanText = await onlyPerusahaan.text();
+    expect(perusahaanText).toContain(",Perusahaan,");
+    expect(perusahaanText).not.toContain("Panduan Ekspor Pribadi");
+    expect(perusahaanText).not.toContain("Arsip Ekspor Perusahaan");
+
+    const onlyArsip = await admin.req("/api/admin/books/export?scope=arsip&category=Keuangan");
+    const arsipText = await onlyArsip.text();
+    expect(arsipText).toContain("Arsip Ekspor Perusahaan,Penulis Arsip,Perusahaan,,Keuangan,Arsip,,2,0,2");
+    expect(arsipText).not.toContain("Panduan Ekspor Pribadi");
+
+    const allScope = await admin.req("/api/admin/books/export?scope=semua");
+    const allText = await allScope.text();
+    expect(allText).toContain("Panduan Ekspor Pribadi");
+    expect(allText).toContain("Arsip Ekspor Perusahaan");
+
+    expect((await admin.html("/admin/buku")).text).toContain("Unduh daftar");
+  });
+
   it("logout menghapus sesi", async () => {
     expect((await budi.api("/api/auth/logout")).status).toBe(200);
     expect((await budi.api("/api/auth/me", "GET")).status).toBe(401);
