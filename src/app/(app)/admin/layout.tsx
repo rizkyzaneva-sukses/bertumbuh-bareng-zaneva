@@ -11,6 +11,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <Link href="/admin/pinjaman">Pinjam</Link>
         <Link href="/admin/buku">Buku</Link>
         <Link href="/admin/pengguna">User</Link>
+        <Link href="/admin/kelompok">Kelompok</Link>
         <Link href="/admin/usulan">Usulan</Link>
         <Link href="/admin/pengingat">WA</Link>
       </div>

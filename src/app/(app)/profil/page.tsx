@@ -33,6 +33,10 @@ export default async function ProfilPage() {
           <span>Panduan</span>
           <span className="muted" style={{ fontSize: ".82rem" }}>cara pinjam &amp; baca ›</span>
         </Link>
+        <Link href="/kelompok" className="row between menu-link" data-testid="pintasan-kelompok">
+          <span>Kelompok &amp; Lomba</span>
+          <span className="muted" style={{ fontSize: ".82rem" }}>posisi tim hari ini ›</span>
+        </Link>
         <Link href="/notifikasi" className="row between menu-link" data-testid="pintasan-notifikasi">
           <span>Notifikasi</span>
           <span className="muted" style={{ fontSize: ".82rem" }}>
