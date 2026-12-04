@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { BorrowButton } from "./LoanActions";
+import { BorrowButton, ShelfReadingButton } from "./LoanActions";
 import { BookCover } from "./BookCover";
 import { categoriesInUse } from "@/lib/categories";
 
@@ -15,10 +15,14 @@ export type CatalogBook = {
   stock: number;
   available: number;
   mine: boolean;
+  /** Sedang dibaca oleh pengguna di kantor (buku tetap di rak). */
+  readingMine: boolean;
   coverUrl: string;
   ownerLabel: string | null;
   /** Nama orang yang sedang memegang buku ini (kosong kalau tersedia). */
   holders: string[];
+  /** Nama orang yang sedang membaca buku ini di kantor (tanpa mengurangi stok). */
+  officeReaders: string[];
 };
 
 /**
@@ -167,6 +171,11 @@ function Tile({ b, slotsFull, isAdmin, lamaHari }: { b: CatalogBook; slotsFull: 
         <div className="tile-cover">
           <BookCover book={b} size="md" />
           {b.mine && <span className="tile-mine">Dipinjam kamu</span>}
+          {!b.mine && b.readingMine && (
+            <span className="tile-mine" style={{ background: "var(--green)", color: "#fff" }}>
+              Sedang kubaca
+            </span>
+          )}
           {!b.ownerLabel && !b.mine && out && (
             <div className="tile-out">
               <span>Semua dipinjam</span>
@@ -187,20 +196,45 @@ function Tile({ b, slotsFull, isAdmin, lamaHari }: { b: CatalogBook; slotsFull: 
         ) : (
           <span className="chip red">Habis</span>
         )}
+        {!b.ownerLabel && !b.mine && b.readingMine && <span className="chip accent">Baca di kantor</span>}
       </div>
       {b.holders.length > 0 && (
         <div className="tile-author" data-testid="holders" title={b.holders.join(", ")}>
           {b.mine && b.holders.length === 1 ? "Dipinjam kamu" : `Dipinjam: ${b.holders.join(", ")}`}
         </div>
       )}
+      {b.officeReaders.length > 0 && (
+        <div className="tile-author" data-testid="office-readers" title={b.officeReaders.join(", ")}>
+          Dibaca di kantor: {b.officeReaders.join(", ")}
+        </div>
+      )}
       <div className="row">
-        {b.ownerLabel ? <Link className="btn sm ghost" href={`/buku/${b.id}`}>Detail</Link> : <BorrowButton
-          bookId={b.id}
-          title={b.title}
-          lamaHari={lamaHari}
-          disabled={b.mine || b.available < 1 || slotsFull}
-          label={b.mine ? "Sedang dipinjam" : "Pinjam"}
-        />}
+        {b.ownerLabel ? <Link className="btn sm ghost" href={`/buku/${b.id}`}>Detail</Link> : (
+          <>
+            <BorrowButton
+              bookId={b.id}
+              title={b.title}
+              lamaHari={lamaHari}
+              disabled={b.mine || b.available < 1 || slotsFull}
+              label={b.mine ? "Sedang dipinjam" : "Pinjam"}
+            />
+            {!b.mine && (
+              b.readingMine ? (
+                <Link className="btn sm soft" href={`/buku/${b.id}`} data-testid="continue-shelf-reading">
+                  Lanjut baca
+                </Link>
+              ) : (
+                <ShelfReadingButton
+                  bookId={b.id}
+                  title={b.title}
+                  active={false}
+                  disabled={b.available < 1}
+                  label="Sedang baca"
+                />
+              )
+            )}
+          </>
+        )}
         {isAdmin && (
           <Link className="btn sm ghost" href="/admin/buku" aria-label={`Edit ${b.title}`}>
             Edit

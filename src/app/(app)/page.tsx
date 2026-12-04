@@ -5,32 +5,54 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { MAX_ACTIVE_LOANS, effectiveStatus } from "@/lib/loan-status";
-import { keyFromDbDate } from "@/lib/dates";
+import { diffDays, formatTanggalPendek, keyFromDbDate } from "@/lib/dates";
 import { getRingkasanBeranda, unfinishedFor } from "@/lib/stats";
-import { progressMap } from "@/lib/reading";
+import { progressMap, toProgressView } from "@/lib/reading";
 import { DueText, StatusChip } from "@/components/ui";
-import { ReturnLoanButton } from "@/components/LoanActions";
+import { BorrowButton, MoveToReadingButton, ReturnLoanButton, ShelfReadingButton } from "@/components/LoanActions";
 import { ReadingControls, RenewButton, ProgressBar } from "@/components/ReadingControls";
 import { BookCover } from "@/components/BookCover";
 import { addDays, jakartaKey } from "@/lib/dates";
 import { getLoanWorkingDays } from "@/lib/settings";
+import { RAK_FILTER } from "@/lib/archive";
 
 /** Buku dianggap "baru" selama 7 hari sejak masuk rak. */
 const BARU_HARI = 7;
 
 export default async function Beranda() {
   const user = await requireUser();
-  const baruSejak = new Date(addDays(jakartaKey(new Date()), -(BARU_HARI - 1)) + "T00:00:00Z");
-  const [loans, ringkas, prog, lanjut, baru, lamaPinjam] = await Promise.all([
+  const todayKey = jakartaKey(new Date());
+  const baruSejak = new Date(addDays(todayKey, -(BARU_HARI - 1)) + "T00:00:00Z");
+  const [loans, ringkas, prog, lanjutAll, baru, officeReadingRows, lamaPinjam] = await Promise.all([
     prisma.loan.findMany({ where: { userId: user.id, book: COMPANY_BOOKS }, include: { book: true }, orderBy: { borrowedAt: "desc" } }),
     getRingkasanBeranda(user.id),
     progressMap(user.id),
     unfinishedFor(user.id),
     prisma.book.findMany({ where: { ...visibleBooks(user), createdAt: { gte: baruSejak }, archivedAt: null }, include: { owner: { select: { name: true, phone: true } } }, orderBy: { createdAt: "desc" }, take: 12 }),
+    prisma.readingProgress.findMany({
+      where: { userId: user.id, readingSince: { not: null }, book: { ...RAK_FILTER, ...COMPANY_BOOKS } },
+      include: { book: true },
+      orderBy: { readingSince: "desc" },
+    }),
     getLoanWorkingDays(),
   ]);
   const active = loans.filter((l) => !l.returnedAt);
   const done = loans.filter((l) => l.returnedAt);
+  const activeBookIds = new Set(active.map((l) => l.bookId));
+  const officeReading = officeReadingRows.filter((r) => !activeBookIds.has(r.bookId));
+  const officeReadingIds = new Set(officeReading.map((r) => r.bookId));
+  const officeLoanCounts = officeReading.length
+    ? new Map(
+        (
+          await prisma.loan.groupBy({
+            by: ["bookId"],
+            where: { bookId: { in: [...officeReadingIds] }, returnedAt: null },
+            _count: true,
+          })
+        ).map((x) => [x.bookId, x._count]),
+      )
+    : new Map<string, number>();
+  const lanjut = lanjutAll.filter((x) => !officeReadingIds.has(x.bookId) && !activeBookIds.has(x.bookId));
   const finishedBooks = ringkas.finishedBooks;
   const me = ringkas.myRank !== null ? { rank: ringkas.myRank } : undefined;
   return (
@@ -82,6 +104,67 @@ export default async function Beranda() {
       )}
 
       <PersonalReading userId={user.id} />
+      {officeReading.length > 0 && (
+        <section data-testid="office-reading-section">
+          <h2>Sedang kubaca di kantor ({officeReading.length})</h2>
+          <p className="muted small" style={{ marginTop: -6 }}>
+            Buku tetap ada di rak (tidak dibawa pulang) dan tanpa batas waktu.
+          </p>
+          {officeReading.map((r) => {
+            const p = toProgressView(r);
+            const sinceKey = jakartaKey(r.readingSince!);
+            const days = Math.max(0, diffDays(sinceKey, todayKey));
+            const avail = Math.max(0, r.book.stock - (officeLoanCounts.get(r.bookId) ?? 0));
+            return (
+              <div className="card" key={r.id} data-testid="office-reading-card">
+                <div className="row between" style={{ alignItems: "flex-start", flexWrap: "nowrap", gap: 12 }}>
+                  <div style={{ width: 52, flex: "none" }}>
+                    <BookCover book={r.book} size="xs" />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <h3 style={{ margin: 0 }}>
+                      <Link href={`/buku/${r.bookId}`} style={{ color: "inherit" }}>{r.book.title}</Link>
+                    </h3>
+                    <div className="small muted">{r.book.author}</div>
+                    <div className="small muted">
+                      Mulai baca {formatTanggalPendek(sinceKey)} · {days === 0 ? "hari ini" : `${days} hari`} · tanpa batas waktu
+                    </div>
+                  </div>
+                  <span className="chip green">Di kantor</span>
+                </div>
+
+                {p.lastPage > 0 && (
+                  <>
+                    <div className="small" style={{ marginTop: 8 }}>
+                      Halaman <b>{p.lastPage}</b>{r.book.pages ? <> dari {r.book.pages}</> : null} · {p.percent}%
+                    </div>
+                    <ProgressBar percent={p.percent} />
+                  </>
+                )}
+
+                <ReadingControls
+                  bookId={r.bookId}
+                  title={r.book.title}
+                  totalPages={r.book.pages}
+                  lastPage={p.lastPage}
+                  finished={p.status === "SELESAI"}
+                />
+
+                <div className="row" style={{ marginTop: 10, gap: 8 }}>
+                  <BorrowButton
+                    bookId={r.bookId}
+                    title={r.book.title}
+                    lamaHari={lamaPinjam}
+                    disabled={avail < 1 || active.length >= MAX_ACTIVE_LOANS}
+                    label={avail < 1 ? "Sedang dipinjam orang" : "Pinjam bawa pulang"}
+                  />
+                  <ShelfReadingButton bookId={r.bookId} title={r.book.title} active activeLabel="Berhenti baca" />
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
       <h2>Pinjaman saya</h2>
       {active.length === 0 ? (
         <div className="card">
@@ -124,6 +207,7 @@ export default async function Beranda() {
 
               <div className="row" style={{ marginTop: 10, gap: 8 }}>
                 <RenewButton loanId={l.id} dueLabel={keyFromDbDate(l.dueDate)} renewLeft={Math.max(0, 2 - l.renewCount)} lamaHari={lamaPinjam} />
+                <MoveToReadingButton loanId={l.id} title={l.book.title} />
                 <ReturnLoanButton loanId={l.id} title={l.book.title} />
               </div>
             </div>

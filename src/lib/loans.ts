@@ -35,6 +35,12 @@ export async function borrowBook(userId: string, bookId: string, now = new Date(
     const taken = await tx.loan.count({ where: { bookId, returnedAt: null } });
     if (taken >= book.stock) throw new AppError("NO_STOCK", "Semua eksemplar buku ini sedang dipinjam.", 409);
     const due = computeLoanDueDate(jakartaKey(now), loanDays, anchor);
+    // Jika sebelumnya ditandai "Sedang baca di kantor", pindahkan mulus ke status pinjam bawa pulang
+    // tanpa menghapus progres halaman terakhirnya.
+    await tx.readingProgress.updateMany({
+      where: { userId, bookId, readingSince: { not: null } },
+      data: { readingSince: null },
+    });
     return tx.loan.create({
       data: { userId, bookId, borrowedAt: now, dueDate: dateFromKey(due), status: "DIPINJAM" },
       include: { book: true },
@@ -87,6 +93,63 @@ export async function returnLoan(
   );
 
   return done;
+}
+
+/**
+ * Ubah pinjaman aktif (dibawa pulang) menjadi "Sedang baca di kantor" (buku kembali di rak).
+ *
+ * - Menutup transaksi Loan (stok rak langsung tersedia lagi, slot pinjam berkurang, tidak ada jatuh tempo).
+ * - TIDAK mengirim WA "beres bacanya?" karena orangnya memang masih lanjut membaca di kantor.
+ * - Mengaktifkan `ReadingProgress.readingSince` (memakai tanggal mulai pinjam agar riwayat mulainya akurat)
+ *   dan mempertahankan `lastPage` yang sudah dicatat.
+ */
+export async function moveLoanToReading(
+  loanId: string,
+  via: Extract<ReturnedVia, "USER" | "ADMIN">,
+  now = new Date(),
+) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Loan" WHERE id = ${loanId} FOR UPDATE`;
+    const loan = await tx.loan.findUnique({ where: { id: loanId }, include: { book: true } });
+    if (!loan) throw new AppError("NOT_FOUND", "Peminjaman tidak ditemukan", 404);
+    if (loan.returnedAt) throw new AppError("ALREADY_RETURNED", "Buku ini sudah dikembalikan.", 409);
+    if (loan.book.archivedAt) {
+      throw new AppError("ARCHIVED", "Buku ini sudah diarsipkan, jadi gunakan Tandai dikembalikan saja.", 409);
+    }
+
+    const updatedLoan = await tx.loan.update({
+      where: { id: loanId },
+      data: {
+        returnedAt: now,
+        returnedVia: via,
+        status: "DIKEMBALIKAN",
+        returnNonce: null,
+        condition: "BAIK",
+      },
+      include: { book: true, user: true },
+    });
+
+    const progress = await tx.readingProgress.upsert({
+      where: { userId_bookId: { userId: loan.userId, bookId: loan.bookId } },
+      create: {
+        userId: loan.userId,
+        bookId: loan.bookId,
+        lastPage: 0,
+        totalPages: loan.book.pages ?? null,
+        status: "SEDANG_DIBACA",
+        finishedAt: null,
+        readingSince: loan.borrowedAt,
+      },
+      update: {
+        totalPages: loan.book.pages ?? null,
+        status: "SEDANG_DIBACA",
+        finishedAt: null,
+        readingSince: loan.borrowedAt,
+      },
+    });
+
+    return { loan: updatedLoan, progress };
+  });
 }
 
 /** Buat link pengembalian sekali pakai untuk sebuah peminjaman (nonce baru membatalkan link lama). */

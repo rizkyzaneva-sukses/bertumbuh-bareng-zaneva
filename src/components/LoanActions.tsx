@@ -10,7 +10,7 @@ export function BorrowButton({ bookId, title, disabled, label = "Pinjam", lamaHa
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function go() {
     const lama = lamaHari ?? 7;
-    if (!confirm(`Pinjam "${title}"? Lama pinjam ${lama} hari kerja (Ahad tidak dihitung).`)) return;
+    if (!confirm(`Pinjam "${title}" untuk dibawa pulang? Lama pinjam ${lama} hari kerja (Ahad tidak dihitung).`)) return;
     setBusy(true);
     setMsg(null);
     const r = await api<{ loan?: { dueDate: string } }>("/api/loans", "POST", { bookId });
@@ -23,6 +23,87 @@ export function BorrowButton({ bookId, title, disabled, label = "Pinjam", lamaHa
     <div>
       <button className="btn sm" disabled={disabled || busy} onClick={go} data-testid="borrow">{busy ? "…" : label}</button>
       {msg && <div className={msg.ok ? "ok" : "err"} role="status">{msg.text}</div>}
+    </div>
+  );
+}
+
+/**
+ * Tombol "Sedang baca" (di kantor — buku tetap di rak, tanpa batas waktu)
+ * atau "Berhenti baca" untuk melepas dari daftar tanpa menghapus progres halaman.
+ */
+export function ShelfReadingButton({
+  bookId,
+  title,
+  active,
+  disabled,
+  label = "Sedang baca",
+  activeLabel = "Berhenti baca",
+}: {
+  bookId: string;
+  title: string;
+  active: boolean;
+  disabled?: boolean;
+  label?: string;
+  activeLabel?: string;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function go() {
+    if (active && !confirm(`Lepas "${title}" dari daftar sedang baca? Progres halamanmu tetap tersimpan.`)) return;
+    setBusy(true);
+    setMsg(null);
+    const r = await api("/api/progress", "POST", { bookId, reading: !active });
+    setBusy(false);
+    if (!r.ok) return setMsg({ ok: false, text: r.error ?? "Gagal memperbarui status baca" });
+    setMsg({
+      ok: true,
+      text: active ? "Dilepas dari daftar sedang baca." : "Masuk daftar sedang baca (buku tetap di rak) 📖",
+    });
+    router.refresh();
+  }
+
+  return (
+    <div>
+      <button
+        type="button"
+        className={`btn sm ${active ? "ghost" : "soft"}`}
+        disabled={disabled || busy}
+        onClick={go}
+        data-testid={active ? "stop-reading" : "start-reading"}
+      >
+        {busy ? "…" : active ? activeLabel : label}
+      </button>
+      {msg && <div className={msg.ok ? "ok" : "err"} role="status">{msg.text}</div>}
+    </div>
+  );
+}
+
+export function MoveToReadingButton({ loanId, title, admin = false }: { loanId: string; title: string; admin?: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function go() {
+    const pesan = admin
+      ? `Ubah pinjaman "${title}" menjadi Sedang baca di kantor?\n\nBuku dianggap kembali di rak (stok tersedia lagi, tanpa batas waktu) dan tetap tampil di daftar sedang baca peminjam.`
+      : `Ubah "${title}" dari Pinjam menjadi Sedang baca di kantor?\n\nPastikan bukunya ditaruh kembali di rak. Stok rak tersedia lagi, slot pinjam berkurang, dan progres halamanmu tetap aman tanpa batas waktu.`;
+    if (!confirm(pesan)) return;
+    setBusy(true);
+    setErr("");
+    const r = await api(`/api/loans/${loanId}/to-reading`, "POST", {});
+    setBusy(false);
+    if (!r.ok) return setErr(r.error ?? "Gagal mengubah status");
+    router.refresh();
+  }
+
+  return (
+    <div>
+      <button type="button" className="btn sm ghost" disabled={busy} onClick={go} data-testid="move-to-reading">
+        {busy ? "…" : "Pindah ke sedang baca"}
+      </button>
+      {err && <div className="err" role="alert">{err}</div>}
     </div>
   );
 }

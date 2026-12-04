@@ -19,7 +19,8 @@ export default async function PanduanPage() {
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Ringkasnya</h2>
         <ul className="list">
-          <li><b>Pinjam</b> maksimal {MAX_ACTIVE_LOANS} buku sekaligus, {lamaPinjam} hari kerja (Ahad tidak dihitung).</li>
+          <li><b>Sedang baca (di kantor)</b> — untuk buku yang dibaca di kantor dan <b>tetap ditaruh di rak</b>. Tanpa batas waktu, tidak mengurangi stok, tidak makan slot pinjam, dan tanggal mulainya terlihat.</li>
+          <li><b>Pinjam (bawa pulang)</b> — khusus buku yang dibawa pulang: maksimal {MAX_ACTIVE_LOANS} buku sekaligus, {lamaPinjam} hari kerja (Ahad tidak dihitung), stok di rak berkurang sampai dikembalikan.</li>
           <li><b>Tidak perlu balikin dulu</b> untuk memperpanjang — jatuh tempo digeser, maksimal {RENEW_LIMIT}×.</li>
           <li><b>Progres baca tersimpan</b> per buku, bukan per peminjaman. Kepotong pindah buku? Lanjut lagi kapan pun.</li>
           <li><b>Selesai</b> ditandai olehmu (klik di app, atau balas <code>1</code> di WA) — bukan otomatis saat buku dikembalikan. Halamannya otomatis jadi halaman terakhir buku.</li>
@@ -113,21 +114,18 @@ export default async function PanduanPage() {
         </p>
       </div>
 
-      <h2>5. Baca di kantor (tanpa dibawa pulang)</h2>
+      <h2>5. Sedang baca di kantor (tanpa dibawa pulang)</h2>
       <div className="card">
         <p style={{ marginTop: 0 }}>
-          Kamu tetap perlu <b>meminjam lewat app</b> supaya bukunya tercatat di tanganmu — walaupun dibacanya di tempat.
+          Mau baca buku perusahaan di kantor lalu taruh lagi di rak? <b>Tidak perlu pinjam</b> — pakai tombol <b>Sedang baca</b>.
         </p>
         <ol style={{ paddingLeft: 20, margin: 0 }}>
-          <li>Pinjam bukunya di menu <b>Buku</b>.</li>
-          <li>Baca di kantor, catat halaman terakhir di app kapan pun.</li>
-          <li>Kalau sudah tuntas, buka <Link href="/riwayat">Riwayat</Link> → ketuk <b>✓ Beres baca</b>. Selesai — tidak perlu menunggu balasan WA.</li>
-          <li>Lalu kembalikan bukunya ke rak dan ketuk <b>Balikin</b>.</li>
+          <li>Buka menu <b>Buku</b> (atau halaman detail bukunya) lalu ketuk <b>Sedang baca</b>.</li>
+          <li>Buku <b>tetap berstatus tersedia di rak</b>, tidak mengurangi stok, tanpa batas waktu, dan tidak memakai jatah {MAX_ACTIVE_LOANS} buku pinjaman.</li>
+          <li>Bukunya langsung tampil di <Link href="/">Beranda</Link> dan <Link href="/riwayat">Riwayat</Link> lengkap dengan <b>tanggal mulai baca</b> — tinggal catat halaman harian seperti biasa.</li>
+          <li>Kalau suatu saat ingin dibawa pulang, tinggal ketuk <b>Pinjam bawa pulang</b>; progres halamanmu otomatis lanjut.</li>
+          <li>Kalau sudah tuntas, ketuk <b>✓ Beres baca</b>. Mau berhenti baca sebelum tuntas? Ketuk <b>Berhenti baca</b> (catatan halamanmu tetap aman).</li>
         </ol>
-        <p className="small muted" style={{ marginTop: 10, marginBottom: 0 }}>
-          Tombol <b>Beres baca</b> juga bisa ditekan untuk buku yang <i>sudah</i> kamu kembalikan tapi lupa ditandai —
-          ada di Riwayat bagian <b>Sudah dikembalikan</b>.
-        </p>
       </div>
 
       <h2>6. Buku pribadi</h2>

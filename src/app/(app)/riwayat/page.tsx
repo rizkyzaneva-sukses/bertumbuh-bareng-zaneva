@@ -7,7 +7,7 @@ import { myHistory, daysFromToday } from "@/lib/reading";
 import { getLoanWorkingDays } from "@/lib/settings";
 import { formatTanggalPendek } from "@/lib/dates";
 import { DueText, StatusChip } from "@/components/ui";
-import { ReturnLoanButton } from "@/components/LoanActions";
+import { MoveToReadingButton, ReturnLoanButton, ShelfReadingButton } from "@/components/LoanActions";
 import { ReadingControls, RenewButton, ProgressBar } from "@/components/ReadingControls";
 import { ProofUploader } from "@/components/ProofUploader";
 
@@ -19,10 +19,11 @@ export const dynamic = "force-dynamic";
  *
  * Bos: "kalo di Riwayat Baca itu ada tombol filternya". Tujuannya menyembunyikan
  * tumpukan buku yang sudah kembali ke rak — yang dicari sehari-hari hanya
- * "sedang kupinjam" dan "belum tuntas".
+ * "sedang kubaca", "sedang kupinjam", dan "belum tuntas".
  */
 const FILTERS = [
   { key: "semua", label: "Semua" },
+  { key: "baca", label: "📖 Sedang kubaca" },
   { key: "dipinjam", label: "📚 Sedang kupinjam" },
   { key: "belum", label: "⏳ Belum tuntas" },
   { key: "selesai", label: "✅ Selesai" },
@@ -49,24 +50,31 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
 
   // Buku di tangan, dipisah menurut progresnya.
   const dipinjam = h.reading;
+  const sedangBaca = h.officeReading;
+  const sedangBacaIds = new Set(sedangBaca.map((b) => b.bookId));
   const dipinjamBelum = dipinjam.filter((b) => b.progress && b.progress.status !== "SELESAI");
   // Buku yang SUDAH kembali ke rak tapi belum tuntas — inilah "lanjutkan bacaan".
-  // Sengaja TIDAK memakai daftar progres mentah, supaya buku yang sedang dipegang
-  // tidak muncul dua kali (dulu muncul di "Lanjutkan bacaan" DAN "Sedang kupinjam").
-  const lanjut = h.returned.filter((b) => b.progress && b.progress.status === "SEDANG_DIBACA");
+  // Sengaja TIDAK memasukkan buku yang sedang dipinjam atau sedang dibaca di kantor,
+  // supaya satu buku tidak muncul dua kali.
+  const lanjut = h.returned.filter(
+    (b) => !sedangBacaIds.has(b.bookId) && b.progress && b.progress.status === "SEDANG_DIBACA",
+  );
   const kembaliSelesai = h.returned.filter((b) => b.progress?.status === "SELESAI");
   const kembaliKosong = h.returned.filter((b) => !b.progress);
   const selesaiSemua = [
     ...dipinjam.filter((b) => b.progress?.status === "SELESAI").map((b) => ({ id: b.bookId, title: b.title, author: b.author, lastPage: b.progress!.lastPage, total: b.pages, percent: b.progress!.percent, where: "Sedang dipinjam" as const })),
     ...kembaliSelesai.map((b) => ({ id: b.bookId, title: b.title, author: b.author, lastPage: b.progress!.lastPage, total: b.pages, percent: b.progress!.percent, where: "Sudah dikembalikan" as const })),
+    ...h.officeFinished.map((b) => ({ id: b.bookId, title: b.title, author: b.author, lastPage: b.progress.lastPage, total: b.pages, percent: b.progress.percent, where: "Baca di kantor" as const })),
   ];
 
   const show = (k: FilterKey) => f === "semua" || f === k;
   // Semantik filter (dibuat eksplisit supaya tidak tumpang tindih):
-  //   semua   -> lanjut + dipinjam + selesai + collapse "sudah dikembalikan"
-  //   dipinjam -> hanya buku yang masih di tangan
-  //   belum    -> buku belum tuntas, baik yang masih dipegang maupun sudah kembali
+  //   semua    -> sedang baca di kantor + lanjut + dipinjam + selesai + collapse "sudah dikembalikan"
+  //   baca     -> hanya buku yang sedang dibaca di kantor (buku tetap di rak)
+  //   dipinjam -> hanya buku yang masih dibawa pulang
+  //   belum    -> buku belum tuntas, baik di kantor, dibawa pulang, maupun sudah kembali
   //   selesai  -> hanya yang sudah ditandai beres baca
+  const tampilBaca = (show("baca") || f === "belum") && (sedangBaca.length > 0 || f === "baca");
   const tampilLanjut = show("belum") && lanjut.length > 0;
   const tampilDipinjam = show("dipinjam") || f === "belum";
   const dipinjamTampil = f === "belum" ? dipinjamBelum : dipinjam;
@@ -96,7 +104,60 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
         ))}
       </div>
 
-      {f !== "dipinjam" && <PersonalReading userId={user.id} filter={f} />}
+      {f !== "dipinjam" && f !== "baca" && <PersonalReading userId={user.id} filter={f} />}
+
+      {/* ── Sedang kubaca di kantor (buku tetap di rak, tanpa batas waktu) ── */}
+      {tampilBaca && (
+        <>
+          <h2 style={{ marginTop: 4 }}>Sedang kubaca di kantor ({sedangBaca.length})</h2>
+          <p className="muted small" style={{ marginTop: -6 }}>
+            Buku tetap ada di rak (tidak dibawa pulang) dan tanpa batas waktu.
+          </p>
+          {sedangBaca.length === 0 ? (
+            <div className="card">
+              <p className="muted" style={{ margin: 0 }}>
+                Belum ada buku yang sedang dibaca di kantor. <Link href="/buku">Pilih di rak →</Link>
+              </p>
+            </div>
+          ) : (
+            sedangBaca.map((b) => (
+              <div className="card" key={b.bookId} data-testid="office-reading-card">
+                <div className="row between">
+                  <div style={{ minWidth: 0 }}>
+                    <h3 style={{ margin: 0 }}>
+                      <Link href={`/buku/${b.bookId}`} style={{ color: "inherit" }}>{b.title}</Link>
+                    </h3>
+                    <div className="small muted">{b.author}</div>
+                    <div className="small muted">
+                      Mulai baca {formatTanggalPendek(b.sinceKey)} · tanpa batas waktu
+                    </div>
+                  </div>
+                  <span className="chip green">Di kantor</span>
+                </div>
+                {b.progress.lastPage > 0 && (
+                  <>
+                    <div className="small" style={{ marginTop: 8 }}>
+                      Halaman <b>{b.progress.lastPage}</b>
+                      {b.pages ? <> dari {b.pages}</> : null} · {b.progress.percent}%
+                    </div>
+                    <ProgressBar percent={b.progress.percent} />
+                  </>
+                )}
+                <ReadingControls
+                  bookId={b.bookId}
+                  title={b.title}
+                  totalPages={b.pages}
+                  lastPage={b.progress.lastPage}
+                  finished={false}
+                />
+                <div className="row" style={{ marginTop: 10 }}>
+                  <ShelfReadingButton bookId={b.bookId} title={b.title} active activeLabel="Berhenti baca" />
+                </div>
+              </div>
+            ))
+          )}
+        </>
+      )}
 
       {/* ── Belum tuntas: buku sudah kembali tapi bacaan belum kelar ── */}
       {tampilLanjut && (
@@ -188,6 +249,7 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
 
                   <div className="row" style={{ marginTop: 10, gap: 8 }}>
                     <RenewButton loanId={b.loanId} dueLabel={formatTanggalPendek(b.dueKey)} renewLeft={b.renewLeft} lamaHari={lamaPinjam} />
+                    <MoveToReadingButton loanId={b.loanId} title={b.title} />
                     <ReturnLoanButton loanId={b.loanId} title={b.title} />
                   </div>
                 </div>
@@ -222,7 +284,7 @@ export default async function RiwayatPage({ searchParams }: { searchParams: Prom
                 {/* Halamannya bisa dibetulkan langsung dari sini. Buku yang masih
                     dipinjam sudah punya input di kartu "Sedang kupinjam" — jangan
                     tampil dua kali kalau kartu itu juga sedang terlihat. */}
-                {(b.where === "Sudah dikembalikan" || !tampilDipinjam) && (
+                {(b.where !== "Sedang dipinjam" || !tampilDipinjam) && (
                   <ReadingControls
                     bookId={b.id}
                     title={b.title}

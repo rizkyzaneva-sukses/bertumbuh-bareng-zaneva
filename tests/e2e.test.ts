@@ -428,6 +428,72 @@ describe("alur end-to-end lewat HTTP", () => {
     expect((await admin.html("/admin/buku")).text).toContain("Unduh daftar");
   });
 
+  it("sedang baca di kantor: tanpa batas waktu, tanggal mulai terlihat, stok rak tetap tersedia", async () => {
+    const added = await admin.api("/api/books", "POST", {
+      title: "Buku Baca Di Kantor",
+      author: "Penulis Kantor",
+      pages: 180,
+      stock: 1,
+    });
+    expect(added.status).toBe(201);
+    const bookId = added.body.book.id;
+
+    // Sinta mulai sedang baca (di kantor)
+    const start = await sinta.api("/api/progress", "POST", { bookId, reading: true });
+    expect(start.status).toBe(200);
+    expect(start.body.progress.readingSince).toBeTruthy();
+
+    // Stok tetap tersedia 1/1 dan tampil di detail buku, beranda, riwayat, dashboard
+    const detail = await budi.html(`/buku/${bookId}`);
+    expect(detail.status).toBe(200);
+    expect(detail.text).toContain("Tersedia 1/1");
+    expect(detail.text).toContain("Sedang dibaca di kantor (1)");
+    expect(detail.text).toContain("Sinta Dewi");
+
+    const beranda = await sinta.html("/");
+    expect(beranda.text).toContain("Sedang kubaca di kantor");
+    expect(beranda.text).toContain("Buku Baca Di Kantor");
+    expect(beranda.text).toContain("tanpa batas waktu");
+
+    const riwayat = await sinta.html("/riwayat?f=baca");
+    expect(riwayat.text).toContain("Buku Baca Di Kantor");
+
+    const dashBook = await admin.html("/dashboard?tab=buku");
+    expect(dashBook.text).toContain("1 baca di kantor");
+
+    // Budi tetap bisa sedang baca buku yang sama bersamaan
+    expect((await budi.api("/api/progress", "POST", { bookId, reading: true })).status).toBe(200);
+    expect((await sinta.api("/api/progress", "POST", { bookId, lastPage: 30 })).status).toBe(200);
+
+    // Sinta berhenti baca -> hilang dari daftar sedang baca, tapi progres 30 tetap tersimpan
+    const stop = await sinta.api("/api/progress", "POST", { bookId, reading: false });
+    expect(stop.status).toBe(200);
+    expect(stop.body.progress.readingSince).toBeNull();
+    expect(stop.body.progress.lastPage).toBe(30);
+    expect((await sinta.html("/riwayat?f=baca")).text).not.toContain("Buku Baca Di Kantor");
+
+    // Pinjam dulu lalu ubah ke sedang baca (oleh peminjam sendiri, dan oleh admin untuk orang lain)
+    const lSinta = await sinta.api("/api/loans", "POST", { bookId });
+    expect(lSinta.status).toBe(201);
+    expect((await sinta.html("/")).text).toContain("Pindah ke sedang baca");
+    expect((await admin.html("/admin/pinjaman")).text).toContain("Pindah ke sedang baca");
+    // Orang lain (budi) tidak boleh mengubah pinjaman Sinta
+    expect((await budi.api(`/api/loans/${lSinta.body.loan.id}/to-reading`, "POST", {})).status).toBe(403);
+    // Sinta mengubah pinjamannya sendiri -> stok balik 1/1 & masuk sedang baca dengan progres 30 tetap aman
+    const movedSinta = await sinta.api(`/api/loans/${lSinta.body.loan.id}/to-reading`, "POST", {});
+    expect(movedSinta.status).toBe(200);
+    expect(movedSinta.body.progress.readingSince).toBeTruthy();
+    expect(movedSinta.body.progress.lastPage).toBe(30);
+    expect((await sinta.html("/riwayat?f=baca")).text).toContain("Buku Baca Di Kantor");
+
+    // Admin boleh mengubah pinjaman Budi ke sedang baca
+    const lBudi = await budi.api("/api/loans", "POST", { bookId });
+    expect(lBudi.status).toBe(201);
+    const movedByAdmin = await admin.api(`/api/loans/${lBudi.body.loan.id}/to-reading`, "POST", {});
+    expect(movedByAdmin.status).toBe(200);
+    expect((await budi.html(`/buku/${bookId}`)).text).toContain("Tersedia 1/1");
+  });
+
   it("logout menghapus sesi", async () => {
     expect((await budi.api("/api/auth/logout")).status).toBe(200);
     expect((await budi.api("/api/auth/me", "GET")).status).toBe(401);

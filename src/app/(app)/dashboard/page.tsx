@@ -100,13 +100,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               {u.totalPagesRead > 0 && <span className="chip accent">{u.totalPagesRead} hlm</span>}
               {u.todayPages > 0 && <span className="chip amber">{u.todayPages} hlm hari ini</span>}
               {u.reading.length > 0 && <span className="chip">{u.reading.length} dipinjam</span>}
+              {u.officeReading.length > 0 && <span className="chip green">{u.officeReading.length} baca di kantor</span>}
             </summary>
             <div className="inner">
               <h3>Sedang dibaca</h3>
-              {u.reading.length === 0 ? <p className="muted small">Tidak ada.</p> : (
+              {u.reading.length === 0 && u.officeReading.length === 0 ? <p className="muted small">Tidak ada.</p> : (
                 <ul className="list">
                   {u.reading.map((b) => (
                     <li key={b.loanId}><b>{b.title}</b> <StatusChip status={b.status} /> <span className="small muted">tempo {formatTanggalPendek(b.dueKey)}</span></li>
+                  ))}
+                  {u.officeReading.map((b) => (
+                    <li key={`office-${b.id}`}>
+                      <b>{b.title}</b> <span className="chip green">Di kantor</span>{" "}
+                      <span className="small muted">mulai {formatTanggalPendek(b.sinceKey)}</span>
+                    </li>
                   ))}
                 </ul>
               )}
@@ -151,12 +158,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               {b.readingNow.length > 0 && (
                 <span className="chip amber" data-testid="now-reading-count">{b.readingNow.length} dipinjam</span>
               )}
+              {b.officeReaders.length > 0 && (
+                <span className="chip accent" data-testid="office-reading-count">{b.officeReaders.length} baca di kantor</span>
+              )}
               <span className="chip green">{b.readers.length} selesai</span>
             </summary>
             <div className="inner">
               <div className="small muted">{b.author} · tersedia {b.available}/{b.stock}</div>
               {/* Jawaban langsung untuk "buku A lagi dipinjam siapa?" */}
-              <h3 style={{ marginTop: 8 }}>Sedang dipinjam</h3>
+              <h3 style={{ marginTop: 8 }}>Sedang dipinjam (dibawa pulang)</h3>
               {b.readingNow.length === 0 ? <p className="muted small">Tersedia di rak — belum dipinjam siapa pun.</p> : (
                 <ul className="list">
                   {b.readingNow.map((r) => (
@@ -169,6 +179,22 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     </li>
                   ))}
                 </ul>
+              )}
+              {b.officeReaders.length > 0 && (
+                <>
+                  <h3>Sedang dibaca di kantor</h3>
+                  <ul className="list">
+                    {b.officeReaders.map((r) => (
+                      <li key={r.userId}>
+                        <b>{r.name}</b> <span className="chip green">Di kantor</span>
+                        <span className="small muted"> · mulai {formatTanggalPendek(r.sinceKey)}</span>
+                        {r.progress && r.progress.lastPage > 0 && (
+                          <span className="small muted"> · hlm {r.progress.lastPage}{b.pagesTotal ? `/${b.pagesTotal}` : ""} ({r.progress.percent}%)</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
               <h3>Sudah selesai dibaca</h3>
               {b.readers.length === 0 ? <p className="muted small">Belum ada.</p> : <p>{b.readers.map((r) => r.name).join(", ")}</p>}

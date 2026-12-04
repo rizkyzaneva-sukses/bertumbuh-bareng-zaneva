@@ -7,7 +7,7 @@ import { CONDITION_LABEL, isCondition } from "@/lib/conditions";
 import { toProgressView } from "@/lib/reading";
 import { promptStats } from "@/lib/wa-prompts";
 import { StatusChip, ConditionChip } from "@/components/ui";
-import { ReturnLoanButton } from "@/components/LoanActions";
+import { MoveToReadingButton, ReturnLoanButton } from "@/components/LoanActions";
 import { ProgressBar } from "@/components/ReadingControls";
 import { ProofAdmin } from "@/components/ProofAdmin";
 
@@ -70,7 +70,10 @@ export default async function AdminPinjaman() {
               )}
             </div>
             {p && <ProgressBar percent={p.percent} />}
-            <div style={{ marginTop: 10 }}><ReturnLoanButton loanId={l.id} title={l.book.title} admin /></div>
+            <div className="row" style={{ marginTop: 10, gap: 8 }}>
+              <ReturnLoanButton loanId={l.id} title={l.book.title} admin />
+              <MoveToReadingButton loanId={l.id} title={l.book.title} admin />
+            </div>
           </div>
         );
       })}

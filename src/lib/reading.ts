@@ -18,6 +18,7 @@ export type ProgressView = {
   percent: number;
   status: ReadingStatus;
   finishedAt: Date | null;
+  readingSince: Date | null;
 };
 
 const pct = (last: number, total: number | null) =>
@@ -29,8 +30,9 @@ export function toProgressView(p: {
   totalPages: number | null;
   status: ReadingStatus;
   finishedAt: Date | null;
+  readingSince?: Date | null;
 }): ProgressView {
-  return { ...p, percent: pct(p.lastPage, p.totalPages) };
+  return { ...p, readingSince: p.readingSince ?? null, percent: pct(p.lastPage, p.totalPages) };
 }
 
 /** Semua progres bacaan satu orang, diindeks per bookId. */
@@ -256,7 +258,7 @@ async function bookForProgress(tx: Prisma.TransactionClient, userId: string, id:
          ...(done === true
            ? // Sudah selesai sebelumnya → tanggal selesainya JANGAN digeser
              // hanya karena angkanya disimpan ulang.
-             { status: "SELESAI" as const, ...(wasDone ? {} : { finishedAt: now }) }
+             { status: "SELESAI" as const, readingSince: null, ...(wasDone ? {} : { finishedAt: now }) }
            : done === false
              ? { status: "SEDANG_DIBACA" as const, finishedAt: null }
              : {}),
@@ -297,6 +299,7 @@ export async function markFinished(userId: string, bookId: string, done = true, 
       update: done
         ? {
             status: "SELESAI",
+            readingSince: null,
             // Diklik ulang saat sudah selesai → tanggal selesai tetap.
             ...(before?.status === "SELESAI" ? {} : { finishedAt: now }),
             totalPages: book.pages ?? null,
@@ -307,6 +310,73 @@ export async function markFinished(userId: string, bookId: string, done = true, 
     const from = before?.lastPage ?? 0;
     if (done && book.pages && book.pages > from) await recordReading(userId, bookId, from, book.pages, now, tx);
     return row;
+  });
+}
+
+/**
+ * Tandai "Sedang baca" di kantor — buku tetap berada di rak (tidak dibawa pulang).
+ *
+ * Berbeda dari `borrowBook`:
+ *  - TIDAK mengurangi stok rak dan TIDAK memakai slot pinjam (maks 2 buku bawa pulang).
+ *  - TIDAK punya jatuh tempo dan TIDAK memicu pengingat WA keterlambatan.
+ *  - Tanggal mulai (`readingSince`) dicatat dan ditampilkan agar terlihat sejak kapan dibaca.
+ *  - Tetap butuh minimal 1 eksemplar ada di rak saat mulai (kalau semua sedang dibawa pulang,
+ *    fisik bukunya memang sedang tidak ada di rak).
+ */
+export async function startReading(userId: string, bookId: string, now = new Date()) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${bookId} FOR UPDATE`;
+    const book = await tx.book.findUnique({ where: { id: bookId } });
+    if (!book || !canSeeBook(book.ownerId, { id: userId })) {
+      throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
+    }
+    if (book.ownerId) {
+      throw new AppError("PRIVATE_BOOK", "Buku pribadi langsung muncul di daftar buku pribadimu.", 409);
+    }
+    if (book.archivedAt) {
+      throw new AppError("ARCHIVED", "Buku ini sudah diarsipkan dan tidak ada di rak.", 409);
+    }
+    const myActiveLoan = await tx.loan.count({ where: { userId, bookId, returnedAt: null } });
+    if (myActiveLoan > 0) {
+      throw new AppError("ALREADY_BORROWED", "Kamu sedang meminjam buku ini dibawa pulang.", 409);
+    }
+    const existing = await tx.readingProgress.findUnique({ where: { userId_bookId: { userId, bookId } } });
+    if (existing?.readingSince) {
+      return existing;
+    }
+    const taken = await tx.loan.count({ where: { bookId, returnedAt: null } });
+    if (taken >= book.stock) {
+      throw new AppError("NO_STOCK", "Semua eksemplar buku ini sedang dipinjam dibawa pulang, belum ada di rak.", 409);
+    }
+    return tx.readingProgress.upsert({
+      where: { userId_bookId: { userId, bookId } },
+      create: {
+        userId,
+        bookId,
+        lastPage: 0,
+        totalPages: book.pages ?? null,
+        status: "SEDANG_DIBACA",
+        finishedAt: null,
+        readingSince: now,
+      },
+      update: {
+        readingSince: now,
+        status: "SEDANG_DIBACA",
+        finishedAt: null,
+        totalPages: book.pages ?? null,
+      },
+    });
+  });
+}
+
+/** Lepas buku dari daftar "Sedang baca" di kantor tanpa menghapus progres halaman yang sudah dicatat. */
+export async function stopReading(userId: string, bookId: string) {
+  const existing = await prisma.readingProgress.findUnique({ where: { userId_bookId: { userId, bookId } } });
+  if (!existing) return null;
+  if (!existing.readingSince) return existing;
+  return prisma.readingProgress.update({
+    where: { userId_bookId: { userId, bookId } },
+    data: { readingSince: null },
   });
 }
 
@@ -374,8 +444,21 @@ export type MyBook = {
   progress: ProgressView | null;
 };
 
+export type OfficeReadingBook = {
+  bookId: string;
+  title: string;
+  author: string;
+  pages: number | null;
+  category: string;
+  coverUrl: string;
+  readingSince: Date;
+  sinceKey: string;
+  progress: ProgressView;
+};
+
 /**
- * Riwayat bacaan satu orang: buku yang sedang dipinjam + yang pernah selesai.
+ * Riwayat bacaan satu orang: buku yang sedang dibaca di kantor, sedang dipinjam,
+ * dan yang pernah selesai / dikembalikan.
  *
  * Dikelompokkan per BUKU (bukan per transaksi) supaya "Buku A dipinjam 3×"
  * tetap satu baris dengan progres terakhir — itulah yang dipakai untuk
@@ -388,7 +471,10 @@ export async function myHistory(userId: string, now = new Date()) {
       include: { book: true },
       orderBy: { borrowedAt: "desc" },
     }),
-    prisma.readingProgress.findMany({ where: { userId, book: visibleBooks({ id: userId }) } }),
+    prisma.readingProgress.findMany({
+      where: { userId, book: COMPANY_BOOKS },
+      include: { book: true },
+    }),
   ]);
   const prog = new Map(progresses.map((p) => [p.bookId, toProgressView(p)]));
 
@@ -408,6 +494,21 @@ export async function myHistory(userId: string, now = new Date()) {
     canRenew: l.renewCount < RENEW_LIMIT,
     progress: prog.get(l.bookId) ?? null,
   }));
+
+  const officeReading: OfficeReadingBook[] = progresses
+    .filter((p) => p.readingSince && !activeBookIds.has(p.bookId) && !p.book.archivedAt)
+    .map((p) => ({
+      bookId: p.bookId,
+      title: p.book.title,
+      author: p.book.author,
+      pages: p.book.pages,
+      category: p.book.category,
+      coverUrl: p.book.coverUrl,
+      readingSince: p.readingSince!,
+      sinceKey: jakartaKey(p.readingSince!),
+      progress: toProgressView(p),
+    }))
+    .sort((a, b) => b.readingSince.getTime() - a.readingSince.getTime());
 
   // Buku yang pernah dibaca selesai: gabungkan per bookId, ambil yang terakhir.
   // `lastLoanId` penting: bukti pengembalian menempel ke PEMINJAMAN, sedangkan
@@ -445,7 +546,20 @@ export async function myHistory(userId: string, now = new Date()) {
     .map((b) => ({ ...b, progress: prog.get(b.bookId) ?? null }))
     .sort((a, b) => (b.lastReturnedAt?.getTime() ?? 0) - (a.lastReturnedAt?.getTime() ?? 0));
 
-  return { reading, returned, slots: MAX_ACTIVE_LOANS };
+  const loanBookIds = new Set([...activeBookIds, ...finishedMap.keys()]);
+  const officeFinished = progresses
+    .filter((p) => p.status === "SELESAI" && !loanBookIds.has(p.bookId))
+    .map((p) => ({
+      bookId: p.bookId,
+      title: p.book.title,
+      author: p.book.author,
+      pages: p.book.pages,
+      finishedAt: p.finishedAt,
+      progress: toProgressView(p),
+    }))
+    .sort((a, b) => (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0));
+
+  return { reading, officeReading, returned, officeFinished, slots: MAX_ACTIVE_LOANS };
 }
 
 /** Buku yang sedang dipinjam ORANG LAIN (untuk tahu apakah boleh diperpanjang). */

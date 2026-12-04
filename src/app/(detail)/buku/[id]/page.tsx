@@ -8,9 +8,9 @@ import { requireUser } from "@/lib/auth";
 import { MAX_ACTIVE_LOANS } from "@/lib/loans";
 import { displayPhone } from "@/lib/phone";
 import { BookCover } from "@/components/BookCover";
-import { BorrowButton } from "@/components/LoanActions";
+import { BorrowButton, MoveToReadingButton, ShelfReadingButton } from "@/components/LoanActions";
 import { ProgressBar } from "@/components/ReadingControls";
-import { formatTanggal, keyFromDbDate } from "@/lib/dates";
+import { formatTanggal, formatTanggalPendek, jakartaKey, keyFromDbDate } from "@/lib/dates";
 import { getLoanWorkingDays } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +20,8 @@ export const dynamic = "force-dynamic";
  *
  * Sebelumnya kartu di rak cuma <article> tanpa tautan — Bos mengeluh
  * *"app ini saya ga bisa klik untuk lihat detail bukunya ya?"*. Halaman ini
- * menjawab itu: sinopsis lengkap, siapa yang sedang memegang, progres baca
- * sendiri, dan tombol pinjam.
+ * menjawab itu: sinopsis lengkap, siapa yang sedang memegang, siapa yang sedang
+ * membaca di kantor, progres baca sendiri, dan tombol pinjam / sedang baca.
  */
 export default async function DetailBukuPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -34,30 +34,47 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
   // (dari Panel Admin) supaya bisa mengembalikannya ke rak.
   if (book.archivedAt && user.role !== "ADMIN") notFound();
 
-  const [active, myLoans, myProgress, lamaPinjam] = await Promise.all([
+  const [active, myLoans, myProgress, officeReadingRows, lamaPinjam] = await Promise.all([
     prisma.loan.findMany({
       where: { bookId: id, returnedAt: null },
-      select: { dueDate: true, user: { select: { name: true, phone: true } } },
+      select: { userId: true, dueDate: true, user: { select: { name: true, phone: true } } },
       orderBy: { borrowedAt: "asc" },
     }),
     prisma.loan.findMany({
       where: { userId: user.id, returnedAt: null },
-      select: { bookId: true },
+      select: { id: true, bookId: true },
     }),
     prisma.readingProgress.findUnique({
       where: { userId_bookId: { userId: user.id, bookId: id } },
-      select: { lastPage: true, totalPages: true, status: true, finishedAt: true },
+      select: { lastPage: true, totalPages: true, status: true, finishedAt: true, readingSince: true },
     }),
+    book.ownerId
+      ? Promise.resolve([])
+      : prisma.readingProgress.findMany({
+          where: { bookId: id, readingSince: { not: null } },
+          select: { userId: true, readingSince: true, user: { select: { name: true, phone: true } } },
+          orderBy: { readingSince: "asc" },
+        }),
     getLoanWorkingDays(),
   ]);
 
   const taken = active.length;
   const available = Math.max(0, book.stock - taken);
-  const mine = myLoans.some((l) => l.bookId === id);
+  const myLoan = myLoans.find((l) => l.bookId === id) ?? null;
+  const mine = Boolean(myLoan);
   const slotsFull = myLoans.length >= MAX_ACTIVE_LOANS;
+  const borrowerIds = new Set(active.map((l) => l.userId));
   const holders = [...new Set(active.map((l) => l.user.name.trim() || displayPhone(l.user.phone)))];
   // Jatuh tempo terdekat — informasi paling berguna kalau bukunya sedang dipinjam.
   const dueTerdekat = active.length ? keyFromDbDate(active[0].dueDate) : null;
+  const myReadingSince = !book.ownerId && !mine && myProgress?.readingSince ? jakartaKey(myProgress.readingSince) : null;
+  const officeReaders = officeReadingRows
+    .filter((r) => !borrowerIds.has(r.userId) && r.readingSince)
+    .map((r) => ({
+      userId: r.userId,
+      name: r.user.name.trim() || displayPhone(r.user.phone),
+      sinceKey: jakartaKey(r.readingSince!),
+    }));
 
   const totalPages = myProgress?.totalPages ?? book.pages ?? null;
   const finished = myProgress?.status === "SELESAI";
@@ -90,36 +107,78 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
             ) : (
               <span className="chip red">Semua dipinjam</span>
             )}
+            {myReadingSince && <span className="chip green">Sedang kamu baca · sejak {formatTanggalPendek(myReadingSince)}</span>}
           </div>
 
           {book.ownerId === user.id && <PersonalBookForm ownerId={user.id} book={{ id, title: book.title, author: book.author, pages: book.pages }} />}
-          {!book.ownerId && <BorrowButton
-            bookId={book.id}
-            title={book.title}
-            lamaHari={lamaPinjam}
-            disabled={mine || available < 1 || slotsFull}
-            label={mine ? "Sedang dipinjam" : available < 1 ? "Habis" : "Pinjam buku ini"}
-          />}
+          {!book.ownerId && (
+            <div className="row">
+              <BorrowButton
+                bookId={book.id}
+                title={book.title}
+                lamaHari={lamaPinjam}
+                disabled={mine || available < 1 || slotsFull}
+                label={mine ? "Sedang dipinjam" : available < 1 ? "Habis" : "Pinjam bawa pulang"}
+              />
+              {!mine && (
+                <ShelfReadingButton
+                  bookId={book.id}
+                  title={book.title}
+                  active={Boolean(myReadingSince)}
+                  disabled={!myReadingSince && available < 1}
+                  label="Sedang baca (di kantor)"
+                  activeLabel="Berhenti baca"
+                />
+              )}
+            </div>
+          )}
           {!book.ownerId && slotsFull && !mine ? (
             <p className="muted" style={{ fontSize: ".82rem", margin: "6px 0 0" }}>
-              Slot pinjammu penuh (maks {MAX_ACTIVE_LOANS}). Balikin dulu satu buku.
+              Slot pinjam bawa pulang penuh (maks {MAX_ACTIVE_LOANS}). Tetap bisa klik <b>Sedang baca</b> kalau dibaca di kantor.
             </p>
           ) : null}
         </div>
       </div>
 
-      {mine && dueTerdekat ? (
+      {myLoan && dueTerdekat ? (
         <div className="card" style={{ marginTop: 14 }}>
-          <b>Sedang kamu pinjam</b>
+          <b>Sedang kamu pinjam (dibawa pulang)</b>
           <p className="muted" style={{ margin: "4px 0 0" }}>
-            Jatuh tempo {formatTanggal(dueTerdekat)}. Bisa diperpanjang dari menu Riwayat.
+            Jatuh tempo {formatTanggal(dueTerdekat)}. Bisa diperpanjang dari menu Riwayat, atau pindahkan ke Sedang baca kalau bukunya ditaruh kembali di rak.
           </p>
+          <div className="row" style={{ marginTop: 10 }}>
+            <MoveToReadingButton loanId={myLoan.id} title={book.title} />
+          </div>
+        </div>
+      ) : null}
+
+      {myReadingSince ? (
+        <div className="card" style={{ marginTop: 14 }} data-testid="my-shelf-reading">
+          <b>Sedang kamu baca di kantor</b>
+          <p className="muted small" style={{ margin: "4px 0 0" }}>
+            Mulai baca {formatTanggal(myReadingSince)} · tanpa batas waktu · buku tetap di rak.
+          </p>
+          {myProgress && totalPages ? (
+            <>
+              <div className="small" style={{ marginTop: 8 }}>
+                Halaman <b>{myProgress.lastPage}</b> dari {totalPages} ({percent}%)
+              </div>
+              <ProgressBar percent={percent ?? 0} />
+            </>
+          ) : null}
+          <ReadingControls
+            bookId={id}
+            title={book.title}
+            totalPages={book.pages}
+            lastPage={myProgress?.lastPage ?? 0}
+            finished={finished}
+          />
         </div>
       ) : null}
 
       {!mine && holders.length > 0 ? (
         <div className="card" style={{ marginTop: 14 }}>
-          <b>Sedang dipegang</b>
+          <b>Sedang dipinjam (dibawa pulang)</b>
           <p className="muted" style={{ margin: "4px 0 0" }}>
             {holders.join(", ")}
             {dueTerdekat ? ` · kembali ${formatTanggal(dueTerdekat)}` : ""}
@@ -127,8 +186,25 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
         </div>
       ) : null}
 
+      {officeReaders.length > 0 ? (
+        <div className="card" style={{ marginTop: 14 }} data-testid="detail-office-readers">
+          <b>Sedang dibaca di kantor ({officeReaders.length})</b>
+          <ul className="list" style={{ marginTop: 4 }}>
+            {officeReaders.map((r) => (
+              <li key={r.userId}>
+                <b>{r.name}</b>{r.userId === user.id ? " (kamu)" : ""}
+                <span className="small muted"> · mulai {formatTanggalPendek(r.sinceKey)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small" style={{ margin: "6px 0 0" }}>
+            Buku tetap berada di rak (tidak dibawa pulang), jadi tetap bisa dibaca atau dipinjam.
+          </p>
+        </div>
+      ) : null}
+
       {book.ownerId === user.id && <div className="card"><ReadingControls bookId={id} title={book.title} totalPages={book.pages} lastPage={myProgress?.lastPage ?? 0} finished={finished} /></div>}
-      {!book.ownerId && myProgress && totalPages ? (
+      {!book.ownerId && !myReadingSince && myProgress && totalPages ? (
         <div className="card" style={{ marginTop: 14 }}>
           <b>{finished ? "Sudah selesai dibaca" : "Progres bacamu"}</b>
           <p className="muted" style={{ margin: "4px 0 0" }}>
@@ -146,7 +222,7 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
       </div>
 
       {!book.ownerId && <p className="muted" style={{ fontSize: ".78rem", marginTop: 14 }}>
-        Pinjam {lamaPinjam} hari kerja (Ahad tidak dihitung) · stok {book.stock} eksemplar
+        Sedang baca di kantor: tanpa batas waktu (buku tetap di rak) · Pinjam bawa pulang: {lamaPinjam} hari kerja (Ahad tidak dihitung) · stok {book.stock} eksemplar
       </p>}
     </>
   );

@@ -56,7 +56,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     prisma.book.findMany({ where: { ...RAK_FILTER, ...COMPANY_BOOKS }, orderBy: { title: "asc" } }),
     prisma.loan.findMany({ include: { book: { select: { id: true, title: true, author: true, ownerId: true } } }, orderBy: { borrowedAt: "desc" } }),
     prisma.readingProgress.findMany({
-      include: { book: { select: { id: true, title: true, author: true, ownerId: true } } },
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true, archivedAt: true } } },
       orderBy: [{ finishedAt: "desc" }],
     }),
     // Rekap halaman dibaca. Ini yang menjawab "dia sudah baca berapa halaman",
@@ -165,6 +165,16 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     // Dipisah dari `reading` supaya UI bisa menyembunyikannya di balik collapse:
     // yang dicari orang sehari-hari adalah "sedang kupinjam", bukan tumpukan riwayat.
     const readingIds = new Set(reading.map((r) => r.id));
+    const officeReading = punyaku
+      .filter((p) => p.readingSince && !p.book.ownerId && !p.book.archivedAt && !readingIds.has(p.bookId))
+      .map((p) => ({
+        id: p.book.id,
+        title: p.book.title,
+        author: p.book.author,
+        sinceKey: jakartaKey(p.readingSince!),
+        progress: progByUserBook.get(`${u.id}:${p.bookId}`) ?? null,
+      }))
+      .sort((a, b) => b.sinceKey.localeCompare(a.sinceKey));
     const returnedMap = new Map<
       string,
       { id: string; title: string; author: string; lastReturnedAt: Date | null; times: number }
@@ -203,6 +213,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
       /** buku yang dibaca hari ini (judul + halaman), urut terbanyak */
       todayBooks: todayBooksByUser.get(u.id) ?? [],
       reading,
+      officeReading,
       returned,
     };
   });
@@ -225,6 +236,16 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
         status: effectiveStatus(l, now),
         progress: progByUserBook.get(`${l.userId}:${b.id}`) ?? null,
       }));
+    const borrowerIds = new Set(readingNow.map((r) => r.userId));
+    const officeReaders = (prosesByBook.get(b.id) ?? [])
+      .filter((p) => p.readingSince && !borrowerIds.has(p.userId))
+      .map((p) => ({
+        userId: p.userId,
+        name: userLabel(p.userId),
+        sinceKey: jakartaKey(p.readingSince!),
+        progress: progByUserBook.get(`${p.userId}:${b.id}`) ?? null,
+      }))
+      .sort((a, b) => a.sinceKey.localeCompare(b.sinceKey));
     return {
       id: b.id,
       title: b.title,
@@ -235,6 +256,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
       available: Math.max(0, b.stock - readingNow.length),
       readers: [...readerMap.values()],
       readingNow,
+      officeReaders,
     };
   });
 
