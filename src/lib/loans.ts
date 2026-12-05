@@ -21,8 +21,8 @@ export async function borrowBook(userId: string, bookId: string, now = new Date(
     // kunci baris user & buku supaya batas 2 buku dan stok aman dari balapan request
     const [viewer] = await tx.$queryRaw<BookViewer[]>`SELECT id, role FROM "User" WHERE id = ${userId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${bookId} FOR UPDATE`;
-    const book = await tx.book.findUnique({ where: { id: bookId } });
-    if (!book || !canSeeBook(book.ownerId, viewer)) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
+    const book = await tx.book.findUnique({ where: { id: bookId }, include: { access: { select: { userId: true } } } });
+    if (!book || !canSeeBook(book.ownerId, viewer, book.access.map((a) => a.userId))) throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
     if (book.ownerId) throw new AppError("PRIVATE_BOOK", "Buku pribadi dapat langsung dibaca tanpa dipinjam.", 409);
     // Buku yang diarsipkan hilang dari rak, jadi jangan bisa dipinjam lewat
     // jalur mana pun (tombol, detail buku, atau request langsung ke API).

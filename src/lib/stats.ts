@@ -54,9 +54,14 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
   const [users, books, loans, progresses, logs] = await Promise.all([
     prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
     prisma.book.findMany({ where: { ...RAK_FILTER, ...COMPANY_BOOKS }, orderBy: { title: "asc" } }),
-    prisma.loan.findMany({ include: { book: { select: { id: true, title: true, author: true, ownerId: true } } }, orderBy: { borrowedAt: "desc" } }),
+    prisma.loan.findMany({
+      where: viewer ? { book: visibleBooks(viewer) } : undefined,
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true, access: { select: { userId: true } } } } },
+      orderBy: { borrowedAt: "desc" },
+    }),
     prisma.readingProgress.findMany({
-      include: { book: { select: { id: true, title: true, author: true, ownerId: true, archivedAt: true } } },
+      where: viewer ? { book: visibleBooks(viewer) } : undefined,
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true, archivedAt: true, access: { select: { userId: true } } } } },
       orderBy: [{ finishedAt: "desc" }],
     }),
     // Rekap halaman dibaca. Ini yang menjawab "dia sudah baca berapa halaman",
@@ -68,15 +73,24 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     // dibaca hari ini. Tanpa judul, "97 halaman" tidak bisa dinilai adil:
     // 97 halaman komik tipis beda bobotnya dengan 97 halaman buku tebal.
     prisma.readingLog.findMany({
+      where: viewer ? { book: visibleBooks(viewer) } : undefined,
       select: {
         userId: true,
         bookId: true,
         dayKey: true,
         pagesRead: true,
-        book: { select: { title: true, ownerId: true } },
+        book: { select: { title: true, ownerId: true, access: { select: { userId: true } } } },
       },
     }),
   ]);
+
+  /**
+   * Boleh lihat buku ini? Ikut mempertimbangkan izin berbagi (`BookAccess`),
+   * bukan cuma pemilik + admin — kalau tidak, buku yang dibagikan ke Risma
+   * tetap tersamar jadi "Buku pribadi" padahal dia berhak membacanya.
+   */
+  const bolehLihat = (b: { ownerId: string | null; access?: { userId: string }[] }) =>
+    canSeeBook(b.ownerId, viewer, (b.access ?? []).map((a) => a.userId));
 
   const userLabel = (id: string) => {
     const f = users.find((x) => x.id === id);
@@ -134,7 +148,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     if (l.dayKey === todayKey && l.pagesRead > 0) {
       todayByUser.set(l.userId, (todayByUser.get(l.userId) ?? 0) + l.pagesRead);
       const arr = todayBooksByUser.get(l.userId);
-      const row = { title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
+      const row = { title: bolehLihat(l.book) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
       if (arr) arr.push(row);
       else todayBooksByUser.set(l.userId, [row]);
     }
@@ -147,8 +161,8 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     const doneProgress = punyaku.filter((p) => p.status === "SELESAI");
     const finishedBooks = doneProgress.map((p) => ({
       id: p.book.id,
-      title: canSeeBook(p.book.ownerId, viewer) ? p.book.title : "Buku pribadi",
-      author: canSeeBook(p.book.ownerId, viewer) ? p.book.author : "",
+      title: bolehLihat(p.book) ? p.book.title : "Buku pribadi",
+      author: bolehLihat(p.book) ? p.book.author : "",
       finishedAt: p.finishedAt,
     }));
     const reading = mine
@@ -185,8 +199,8 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
       if (!cur) {
         returnedMap.set(l.bookId, {
           id: l.bookId,
-          title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",
-          author: canSeeBook(l.book.ownerId, viewer) ? l.book.author : "",
+          title: bolehLihat(l.book) ? l.book.title : "Buku pribadi",
+          author: bolehLihat(l.book) ? l.book.author : "",
           lastReturnedAt: l.returnedAt,
           times: 1,
         });
