@@ -115,7 +115,10 @@ export async function deliverPendingPrompts(
     if (h >= SEND_UNTIL_HOUR) return { sent: 0, failed: 0, skipped: "lewat jendela kirim (>= 20.00 WIB)" };
   }
   const due = await prisma.waPrompt.findMany({
-    where: { book: COMPANY_BOOKS, sentAt: null, answeredAt: null, expiresAt: { gt: now } },
+    // Akun nonaktif (sudah keluar) jangan dikirimi pertanyaan "beres bacanya?".
+    // Tanpa filter `user.active`, mengembalikan buku mereka lewat app akan
+    // memicu WA tepat setelah admin menonaktifkan akunnya.
+    where: { book: COMPANY_BOOKS, sentAt: null, answeredAt: null, expiresAt: { gt: now }, user: { active: true } },
     include: { user: true, book: true },
     orderBy: { createdAt: "asc" },
     take: opts.limit ?? 20,
