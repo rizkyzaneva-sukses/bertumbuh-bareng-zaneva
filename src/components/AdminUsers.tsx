@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "./api";
 
-export type AdminUser = { id: string; name: string; phone: string; display: string; role: "ADMIN" | "MEMBER"; mustChangePassword: boolean; tempPassword: string | null; protectedUser: boolean; isSelf: boolean };
+export type AdminUser = { id: string; name: string; phone: string; display: string; role: "ADMIN" | "MEMBER"; mustChangePassword: boolean; tempPassword: string | null; protectedUser: boolean; isSelf: boolean; active: boolean };
 
 type BulkResult = { created: number; skipped: { name: string; phone: string; reason: string }[]; errors: { line: number; text: string; reason: string }[] };
 type InviteResult = { user: { id: string; name: string; phone: string; role: "ADMIN" | "MEMBER" }; tempPassword: string; needsName: boolean; invite: string };
@@ -158,7 +158,7 @@ export function UserList({ users }: { users: AdminUser[] }) {
           <thead><tr><th>Nama</th><th>HP (username)</th><th>Password sementara</th><th></th></tr></thead>
           <tbody>
             {shown.map((u) => (
-              <tr key={u.id} data-testid="user-row">
+              <tr key={u.id} data-testid="user-row" style={u.active ? undefined : { opacity: 0.6 }}>
                 {editing === u.id ? (
                   <td colSpan={4} style={{ padding: 10 }}>
                     <EditUser
@@ -182,7 +182,10 @@ export function UserList({ users }: { users: AdminUser[] }) {
                   <>
                     <td>
                       <b>{u.name || <span className="muted">(belum diisi)</span>}</b>
-                      <div>{u.role === "ADMIN" ? <span className="chip accent">Admin</span> : null}</div>
+                      <div>
+                        {u.role === "ADMIN" ? <span className="chip accent">Admin</span> : null}
+                        {!u.active && <span className="chip red" data-testid="chip-nonaktif" style={{ marginLeft: 4 }}>nonaktif</span>}
+                      </div>
                     </td>
                     <td>{u.display}</td>
                     <td>
@@ -194,6 +197,23 @@ export function UserList({ users }: { users: AdminUser[] }) {
                         <button className="btn sm ghost" onClick={() => { const pw = prompt(`Reset password ${u.name || u.display}. Kosongkan untuk pakai password default.`, ""); if (pw !== null) run(api(`/api/admin/users/${u.id}/reset-password`, "POST", pw ? { password: pw } : {}), `Password ${u.name || u.display} direset. Wajib ganti saat login.`); }} data-testid="reset-pw">Reset</button>
                         {!u.protectedUser && !u.isSelf && (
                           <button className="btn sm ghost" onClick={() => run(api(`/api/admin/users/${u.id}`, "PATCH", { role: u.role === "ADMIN" ? "MEMBER" : "ADMIN" }), `${u.name || u.display} sekarang ${u.role === "ADMIN" ? "Anggota" : "Admin"}.`)}>{u.role === "ADMIN" ? "Cabut admin" : "Jadikan admin"}</button>
+                        )}
+                        {!u.protectedUser && !u.isSelf && (
+                          // Nonaktifkan = kunci login, hilangkan dari statistik,
+                          // papan lomba, dan pengingat WA — TANPA menghapus riwayat
+                          // baca. Jauh lebih aman daripada tombol Hapus.
+                          <button
+                            className="btn sm ghost"
+                            data-testid={u.active ? "nonaktifkan-user" : "aktifkan-user"}
+                            onClick={() => {
+                              const pesan = u.active
+                                ? `Nonaktifkan ${u.name || u.display}?\n\nDia tidak bisa login lagi, tidak muncul di statistik & papan lomba, dan tidak dikirimi pengingat WA. Riwayat bacanya TETAP utuh dan bisa diaktifkan kembali kapan saja.`
+                                : `Aktifkan kembali ${u.name || u.display}?\n\nDia bisa login lagi dan ikut dihitung di statistik & papan lomba.`;
+                              if (confirm(pesan)) run(api(`/api/admin/users/${u.id}`, "PATCH", { active: !u.active }), `${u.name || u.display} ${u.active ? "dinonaktifkan" : "diaktifkan kembali"}.`);
+                            }}
+                          >
+                            {u.active ? "Nonaktifkan" : "Aktifkan"}
+                          </button>
                         )}
                         {!u.protectedUser && !u.isSelf && (
                           <button className="btn sm danger" onClick={() => { if (confirm(`Hapus ${u.name || u.display} (${u.display})?\n\nRiwayat pinjam & progres bacanya ikut terhapus dan tidak bisa dibatalkan.`)) run(api(`/api/admin/users/${u.id}`, "DELETE"), `${u.name || u.display} dihapus.`); }} data-testid="delete-user">Hapus</button>

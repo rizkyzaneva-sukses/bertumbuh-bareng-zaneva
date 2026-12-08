@@ -5,6 +5,7 @@ import { MAX_ACTIVE_LOANS, effectiveStatus } from "./loan-status";
 import { addDays, dateFromKey, jakartaKey, keyFromDbDate, computeDueDate } from "./dates";
 import { getLoanWorkingDays } from "./settings";
 import { displayPhone } from "./phone";
+import { USER_AKTIF } from "./users";
 import type { ReadingStatus } from "../generated/prisma/client";
 import type { PrismaClient, Prisma } from "../generated/prisma/client";
 
@@ -135,7 +136,7 @@ export async function recordReading(
  export async function getTodayReading(now = new Date(), viewer?: BookViewer) {
    const dayKey = jakartaKey(now);
    const [users, logs] = await Promise.all([
-     prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
+     prisma.user.findMany({ where: USER_AKTIF, select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
      prisma.readingLog.findMany({
        where: { dayKey },
        include: { book: { select: { id: true, title: true, author: true, pages: true, ownerId: true } } },

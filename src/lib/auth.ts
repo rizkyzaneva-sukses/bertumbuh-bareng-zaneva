@@ -29,7 +29,10 @@ export async function getCurrentUser() {
   const s = await getSession();
   if (!s.userId) return null;
   const user = await prisma.user.findUnique({ where: { id: s.userId } });
-  if (!user) {
+  // Akun yang dinonaktifkan admin langsung kehilangan sesi yang masih hidup —
+  // tanpa ini, orang yang sudah login tetap bisa memakai app sampai 30 hari
+  // (umur cookie) walau tombol Nonaktifkan sudah ditekan.
+  if (!user || !user.active) {
     try {
       s.destroy();
     } catch {

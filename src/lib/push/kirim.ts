@@ -85,7 +85,10 @@ export async function kirimPushKeUser(userIds: string[], payload: Payload): Prom
 /** Kirim ke SEMUA anggota (untuk pengumuman buku baru). Admin boleh ikut. */
 export async function kirimPushKeSemua(payload: Payload, opts: { kecualiUserId?: string } = {}): Promise<HasilKirim> {
   const users = await prisma.user.findMany({
-    where: opts.kecualiUserId ? { id: { not: opts.kecualiUserId } } : {},
+    // Akun nonaktif tidak punya HP aktif di tim ini — jangan dikirimi push
+    // "buku baru". (Langganan push-nya tetap tersimpan, jadi kalau diaktifkan
+    // lagi dia langsung ikut menerima tanpa perlu mendaftar ulang.)
+    where: opts.kecualiUserId ? { active: true, id: { not: opts.kecualiUserId } } : { active: true },
     select: { id: true },
   });
   return kirimPushKeUser(users.map((u) => u.id), payload);

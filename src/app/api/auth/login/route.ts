@@ -21,6 +21,12 @@ export const POST = handler({ auth: false }, async (req) => {
     keys.forEach((k) => recordFail(k));
     return fail("Nomor HP atau password salah", 401, "BAD_LOGIN");
   }
+  // Akun nonaktif (sudah keluar dari Zaneva) tidak boleh masuk lagi. Password
+  // yang benar pun ditolak — sengaja pesannya jelas, bukan "password salah",
+  // supaya orangnya tidak mencoba berulang dan nomor WA-nya tidak kena limit.
+  if (!user.active) {
+    return fail("Akun ini sudah dinonaktifkan. Hubungi admin kalau masih perlu akses.", 403, "INACTIVE");
+  }
   clearFails(`p:${norm}`);
   const session = await getSession();
   session.userId = user.id;
