@@ -492,6 +492,14 @@ describe("alur end-to-end lewat HTTP", () => {
     const movedByAdmin = await admin.api(`/api/loans/${lBudi.body.loan.id}/to-reading`, "POST", {});
     expect(movedByAdmin.status).toBe(200);
     expect((await budi.html(`/buku/${bookId}`)).text).toContain("Tersedia 1/1");
+
+    // Riwayat peminjaman di detail buku: admin melihat siapa saja yang pernah pinjam, anggota tidak
+    const adminDetail = (await admin.html(`/buku/${bookId}`)).text;
+    expect(adminDetail).toContain("admin-loan-history");
+    expect(adminDetail).toContain("Riwayat peminjaman (2)");
+    expect(adminDetail).toContain("Sinta Dewi");
+    expect(adminDetail).toContain("oleh admin");
+    expect((await budi.html(`/buku/${bookId}`)).text).not.toContain("admin-loan-history");
   });
 
   it("logout menghapus sesi", async () => {
