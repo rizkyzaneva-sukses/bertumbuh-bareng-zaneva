@@ -227,6 +227,10 @@ async function rawContestData(startKey: string) {
   const [teams, members, logs, dayTargets, contest] = await Promise.all([
     prisma.team.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.teamMember.findMany({
+      // Anggota yang sudah nonaktif (keluar dari Zaneva) tidak ikut dinilai di
+      // papan lomba: kalau ikut, timnya dihukum "bolong" setiap hari gara-gara
+      // orang yang memang sudah tidak di kantor. Barisnya tetap ada di DB.
+      where: { user: { active: true } },
       include: { user: { select: { id: true, name: true, phone: true } } },
     }),
     prisma.readingLog.findMany({
@@ -357,7 +361,9 @@ export async function getContestBoard(now = new Date(), todayKey?: string) {
     teams: rankTeams(scores),
     // Siapa yang belum masuk tim — supaya admin bisa langsung menempatkan.
     unassigned: await prisma.user.findMany({
-      where: { teamMember: { is: null } },
+      // Hanya orang aktif yang perlu ditempatkan; akun nonaktif jangan muncul
+      // sebagai "belum masuk tim" terus-menerus.
+      where: { active: true, teamMember: { is: null } },
       select: { id: true, name: true, phone: true },
       orderBy: { name: "asc" },
     }),

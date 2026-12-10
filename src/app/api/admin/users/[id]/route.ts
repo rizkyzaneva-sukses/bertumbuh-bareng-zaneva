@@ -10,6 +10,8 @@ const Patch = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   phone: z.string().optional(),
   role: z.enum(["ADMIN", "MEMBER"]).optional(),
+  /** Nonaktifkan / aktifkan kembali akun (riwayat tetap utuh). */
+  active: z.boolean().optional(),
 });
 
 export const PATCH = handler<{ id: string }>({ admin: true }, async (req, { user, params }) => {
@@ -19,7 +21,7 @@ export const PATCH = handler<{ id: string }>({ admin: true }, async (req, { user
 
   const isSeedAdmin = SEED_ADMIN_PHONES.includes(target.phone);
 
-  const update: { name?: string; phone?: string; role?: "ADMIN" | "MEMBER" } = {};
+  const update: { name?: string; phone?: string; role?: "ADMIN" | "MEMBER"; active?: boolean } = {};
   if (data.name) {
     const checked = checkName(data.name);
     if (!checked.ok) throw new AppError("NAME", checked.reason, 400);
@@ -46,10 +48,17 @@ export const PATCH = handler<{ id: string }>({ admin: true }, async (req, { user
     if (isSeedAdmin && data.role !== "ADMIN") throw new AppError("SEED", "Admin utama tidak bisa diturunkan", 400);
     update.role = data.role;
   }
-  if (Object.keys(update).length === 0) return json({ ok: true, user: { id: target.id, name: target.name, phone: target.phone, role: target.role }, unchanged: true });
+  if (data.active !== undefined) {
+    // Nonaktifkan akun = kunci login + hilangkan dari statistik/daftar tim/grup
+    // WA. Riwayat baca TIDAK disentuh, jadi ini selalu bisa dibatalkan.
+    if (target.id === user.id) throw new AppError("SELF", "Kamu tidak bisa menonaktifkan akunmu sendiri", 400);
+    if (isSeedAdmin && !data.active) throw new AppError("SEED", "Admin utama tidak bisa dinonaktifkan", 400);
+    update.active = data.active;
+  }
+  if (Object.keys(update).length === 0) return json({ ok: true, user: { id: target.id, name: target.name, phone: target.phone, role: target.role, active: target.active }, unchanged: true });
 
   const u = await prisma.user.update({ where: { id: target.id }, data: update });
-  return json({ ok: true, user: { id: u.id, name: u.name, phone: u.phone, role: u.role } });
+  return json({ ok: true, user: { id: u.id, name: u.name, phone: u.phone, role: u.role, active: u.active } });
 });
 
 export const DELETE = handler<{ id: string }>({ admin: true }, async (_req, { user, params }) => {

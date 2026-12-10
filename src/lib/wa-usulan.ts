@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { wahaSendText, wahaFetchMessages, type SendText } from "@/lib/waha";
 import { displayPhone } from "@/lib/phone";
+import { USER_AKTIF } from "@/lib/users";
 
 /**
  * Usulan buku lewat WhatsApp.
@@ -178,6 +179,8 @@ export async function pollUsulanWa(
   const fetchMessages = opts.fetchMessages ?? wahaFetchMessages;
 
   const users = await prisma.user.findMany({
+    // Akun nonaktif jangan dikabari apa pun (buku baru, pengingat, usulan).
+    where: USER_AKTIF,
     select: { id: true, phone: true, name: true },
     take: opts.batas ?? 200,
   });

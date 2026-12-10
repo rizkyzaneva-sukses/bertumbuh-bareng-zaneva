@@ -92,6 +92,14 @@ model User {
   tempPassword       String?
   role               Role     @default(MEMBER)
   mustChangePassword Boolean  @default(true)
+  /// Akun masih aktif (boleh login & ikut dihitung).
+  ///
+  /// Bos (Des 2026): orang yang sudah keluar dari Zaneva jangan dihapus — riwayat
+  /// bacanya harus utuh — tapi juga jangan diingatkan terus di grup, jangan bisa
+  /// login, dan jangan ikut statistik/daftar tim. Dulu skrip cron menebak lewat
+  /// daftar nama hardcoded (`NONAKTIF = {"teguh"}`); sekarang statusnya ada di DB
+  /// sehingga app, cron, dan WA membaca sumber yang sama.
+  active             Boolean  @default(true)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   loans              Loan[]
@@ -102,6 +110,7 @@ model User {
   readingLogs        ReadingLog[]
   ownedBooks         Book[]
   teamMember         TeamMember?
+  bookAccess         BookAccess[]
 }
 
 model Book {
@@ -134,10 +143,31 @@ model Book {
   readingLogs ReadingLog[]
   waPrompts  WaPrompt[]
   cover     BookCover?
+  /// Buku privat ini boleh dibaca siapa saja di luar pemilik & admin.
+  access    BookAccess[]
 
   @@index([title])
   @@index([archivedAt])
   @@index([ownerId])
+}
+
+/// Izin lihat tambahan untuk buku pribadi.
+///
+/// Bos (Des 2026): *"tambah buku baru bro Modul WCM total 26 Halaman Penulis
+/// Rizky — buku ini hanya untuk saya dan Risma"*. Default buku pribadi cuma
+/// terlihat pemilik + admin; tabel ini membuka akses ke orang tertentu yang
+/// bukan admin (mis. Risma, yang rolenya MEMBER).
+model BookAccess {
+  id        String   @id @default(cuid())
+  bookId    String
+  userId    String
+  createdAt DateTime @default(now())
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, userId])
+  @@index([userId])
+  @@index([bookId])
 }
 
 /// Gambar sampul hasil unggahan admin, disimpan di DB (bukan di disk) supaya

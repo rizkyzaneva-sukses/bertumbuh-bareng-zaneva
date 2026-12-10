@@ -5,6 +5,7 @@ import { MAX_ACTIVE_LOANS, effectiveStatus } from "./loan-status";
 import { addDays, dateFromKey, jakartaKey, keyFromDbDate, computeDueDate } from "./dates";
 import { getLoanWorkingDays } from "./settings";
 import { displayPhone } from "./phone";
+import { USER_AKTIF } from "./users";
 import type { ReadingStatus } from "../generated/prisma/client";
 import type { PrismaClient, Prisma } from "../generated/prisma/client";
 
@@ -34,6 +35,13 @@ export function toProgressView(p: {
 }): ProgressView {
   return { ...p, readingSince: p.readingSince ?? null, percent: pct(p.lastPage, p.totalPages) };
 }
+
+/**
+ * Boleh lihat judul buku ini? Ikut mempertimbangkan izin berbagi (`BookAccess`)
+ * supaya buku yang dibagikan tidak tersamar jadi "Buku pribadi".
+ */
+const bolehLihat = (b: { ownerId: string | null; access?: { userId: string }[] }, viewer?: BookViewer) =>
+  canSeeBook(b.ownerId, viewer, (b.access ?? []).map((a) => a.userId));
 
 /** Semua progres bacaan satu orang, diindeks per bookId. */
 export async function progressMap(userId: string) {
@@ -128,7 +136,7 @@ export async function recordReading(
  export async function getTodayReading(now = new Date(), viewer?: BookViewer) {
    const dayKey = jakartaKey(now);
    const [users, logs] = await Promise.all([
-     prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
+     prisma.user.findMany({ where: USER_AKTIF, select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
      prisma.readingLog.findMany({
        where: { dayKey },
        include: { book: { select: { id: true, title: true, author: true, pages: true, ownerId: true } } },
@@ -153,8 +161,8 @@ export async function recordReading(
      if (l.pagesRead <= 0) continue; // baris lama "cuma membetulkan angka", bukan membaca
      row.books.push({
        bookId: l.bookId,
-       title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",
-       author: canSeeBook(l.book.ownerId, viewer) ? l.book.author : "",
+       title: bolehLihat(l.book, viewer) ? l.book.title : "Buku pribadi",
+       author: bolehLihat(l.book, viewer) ? l.book.author : "",
        pagesRead: l.pagesRead,
        lastPage: l.lastPage,
        totalPages: l.book.pages,
@@ -190,14 +198,14 @@ export async function recordReading(
    for (let i = days - 1; i >= 0; i--) keys.push(addDays(today, -i));
    const logs = await prisma.readingLog.findMany({
      where: { userId, dayKey: { in: keys } },
-     include: { book: { select: { title: true, ownerId: true } } },
+     include: { book: { select: { title: true, ownerId: true, access: { select: { userId: true } } } } },
    });
    return keys.map((key) => {
      const rows = logs.filter((l) => l.dayKey === key);
      return {
        dayKey: key,
        pages: rows.reduce((s, r) => s + r.pagesRead, 0),
-       books: rows.map((r) => ({ title: canSeeBook(r.book.ownerId, viewer) ? r.book.title : "Buku pribadi", pagesRead: r.pagesRead })),
+       books: rows.map((r) => ({ title: bolehLihat(r.book, viewer) ? r.book.title : "Buku pribadi", pagesRead: r.pagesRead })),
      };
    });
  }
@@ -326,8 +334,8 @@ export async function markFinished(userId: string, bookId: string, done = true, 
 export async function startReading(userId: string, bookId: string, now = new Date()) {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${bookId} FOR UPDATE`;
-    const book = await tx.book.findUnique({ where: { id: bookId } });
-    if (!book || !canSeeBook(book.ownerId, { id: userId })) {
+    const book = await tx.book.findUnique({ where: { id: bookId }, include: { access: { select: { userId: true } } } });
+    if (!book || !bolehLihat(book, { id: userId })) {
       throw new AppError("BOOK_NOT_FOUND", "Buku tidak ditemukan", 404);
     }
     if (book.ownerId) {

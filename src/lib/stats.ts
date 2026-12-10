@@ -5,6 +5,7 @@ import { RAK_FILTER } from "./archive";
 import { keyFromDbDate, jakartaKey } from "./dates";
 import { displayPhone } from "./phone";
 import { toProgressView, type ProgressView } from "./reading";
+import { USER_AKTIF } from "./users";
 
 /** Nama tampilan: kalau orangnya belum mengisi nama, pakai nomor HP. */
 const label = (name: string, phone: string) => name.trim() || displayPhone(phone);
@@ -52,11 +53,20 @@ export function totalPagesByUser(
 export async function getDashboard(now = new Date(), viewer?: BookViewer) {
   const todayKey = jakartaKey(now);
   const [users, books, loans, progresses, logs] = await Promise.all([
-    prisma.user.findMany({ select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
+    prisma.user.findMany({ where: USER_AKTIF, select: { id: true, name: true, phone: true }, orderBy: { name: "asc" } }),
     prisma.book.findMany({ where: { ...RAK_FILTER, ...COMPANY_BOOKS }, orderBy: { title: "asc" } }),
-    prisma.loan.findMany({ include: { book: { select: { id: true, title: true, author: true, ownerId: true } } }, orderBy: { borrowedAt: "desc" } }),
+    prisma.loan.findMany({
+      where: viewer ? { book: visibleBooks(viewer) } : undefined,
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true, access: { select: { userId: true } } } } },
+      orderBy: { borrowedAt: "desc" },
+    }),
     prisma.readingProgress.findMany({
-      include: { book: { select: { id: true, title: true, author: true, ownerId: true, archivedAt: true } } },
+      // Statistik hanya orang aktif. Tanpa filter ini, orang yang sudah keluar
+      // tetap menambah "buku selesai" & total halaman, dan muncul di ranking
+      // dengan nama "?" (karena `users` sudah disaring) — dua angka berbeda
+      // untuk hal yang sama.
+      where: { user: { active: true }, ...(viewer ? { book: visibleBooks(viewer) } : {}) },
+      include: { book: { select: { id: true, title: true, author: true, ownerId: true, archivedAt: true, access: { select: { userId: true } } } } },
       orderBy: [{ finishedAt: "desc" }],
     }),
     // Rekap halaman dibaca. Ini yang menjawab "dia sudah baca berapa halaman",
@@ -68,15 +78,25 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     // dibaca hari ini. Tanpa judul, "97 halaman" tidak bisa dinilai adil:
     // 97 halaman komik tipis beda bobotnya dengan 97 halaman buku tebal.
     prisma.readingLog.findMany({
+      // Halaman yang dicatat orang nonaktif tidak boleh menambah total & ranking.
+      where: { user: { active: true }, ...(viewer ? { book: visibleBooks(viewer) } : {}) },
       select: {
         userId: true,
         bookId: true,
         dayKey: true,
         pagesRead: true,
-        book: { select: { title: true, ownerId: true } },
+        book: { select: { title: true, ownerId: true, access: { select: { userId: true } } } },
       },
     }),
   ]);
+
+  /**
+   * Boleh lihat buku ini? Ikut mempertimbangkan izin berbagi (`BookAccess`),
+   * bukan cuma pemilik + admin — kalau tidak, buku yang dibagikan ke Risma
+   * tetap tersamar jadi "Buku pribadi" padahal dia berhak membacanya.
+   */
+  const bolehLihat = (b: { ownerId: string | null; access?: { userId: string }[] }) =>
+    canSeeBook(b.ownerId, viewer, (b.access ?? []).map((a) => a.userId));
 
   const userLabel = (id: string) => {
     const f = users.find((x) => x.id === id);
@@ -134,7 +154,7 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     if (l.dayKey === todayKey && l.pagesRead > 0) {
       todayByUser.set(l.userId, (todayByUser.get(l.userId) ?? 0) + l.pagesRead);
       const arr = todayBooksByUser.get(l.userId);
-      const row = { title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
+      const row = { title: bolehLihat(l.book) ? l.book.title : "Buku pribadi", pages: l.pagesRead };
       if (arr) arr.push(row);
       else todayBooksByUser.set(l.userId, [row]);
     }
@@ -147,8 +167,8 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
     const doneProgress = punyaku.filter((p) => p.status === "SELESAI");
     const finishedBooks = doneProgress.map((p) => ({
       id: p.book.id,
-      title: canSeeBook(p.book.ownerId, viewer) ? p.book.title : "Buku pribadi",
-      author: canSeeBook(p.book.ownerId, viewer) ? p.book.author : "",
+      title: bolehLihat(p.book) ? p.book.title : "Buku pribadi",
+      author: bolehLihat(p.book) ? p.book.author : "",
       finishedAt: p.finishedAt,
     }));
     const reading = mine
@@ -185,8 +205,8 @@ export async function getDashboard(now = new Date(), viewer?: BookViewer) {
       if (!cur) {
         returnedMap.set(l.bookId, {
           id: l.bookId,
-          title: canSeeBook(l.book.ownerId, viewer) ? l.book.title : "Buku pribadi",
-          author: canSeeBook(l.book.ownerId, viewer) ? l.book.author : "",
+          title: bolehLihat(l.book) ? l.book.title : "Buku pribadi",
+          author: bolehLihat(l.book) ? l.book.author : "",
           lastReturnedAt: l.returnedAt,
           times: 1,
         });
@@ -342,19 +362,28 @@ export async function getRingkasanBeranda(userId: string) {
   const [perUser, pages, posisi] = await Promise.all([
     prisma.readingProgress.groupBy({
       by: ["userId"],
-      where: { status: "SELESAI" },
+      // Beranda harus memberi angka yang SAMA dengan dashboard, jadi orang
+      // nonaktif disaring di sini juga — kalau tidak, dia tetap dapat peringkat.
+      where: { status: "SELESAI", user: { active: true } },
       _count: true,
     }),
     // Total halaman tercatat per orang. Wajib ikut, karena ranking dashboard
     // sekarang juga memuat pembaca yang belum menuntaskan buku — kalau Beranda
     // tidak menghitungnya, urutan & isi ranking dua halaman ini berbeda.
-    prisma.readingLog.groupBy({ by: ["userId", "bookId"], _sum: { pagesRead: true } }),
-    prisma.readingProgress.findMany({ select: { userId: true, bookId: true, lastPage: true } }),
+    prisma.readingLog.groupBy({
+      by: ["userId", "bookId"],
+      where: { user: { active: true } },
+      _sum: { pagesRead: true },
+    }),
+    prisma.readingProgress.findMany({
+      where: { user: { active: true } },
+      select: { userId: true, bookId: true, lastPage: true },
+    }),
   ]);
 
   // Nama dibutuhkan karena `getDashboard()` memecah seri dengan nama
   // (`finishedCount` sama → urut nama). Tanpa ini urutan 5 besar bisa beda.
-  const nama = await prisma.user.findMany({ select: { id: true, name: true, phone: true } });
+  const nama = await prisma.user.findMany({ where: USER_AKTIF, select: { id: true, name: true, phone: true } });
   const namaMap = new Map(nama.map((u) => [u.id, u.name.trim() || displayPhone(u.phone)]));
 
   const selesaiMap = new Map(perUser.map((r) => [r.userId, r._count]));

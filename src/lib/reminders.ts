@@ -105,7 +105,10 @@ export async function runReminderJob(opts: JobOptions = {}): Promise<JobResult> 
   running = true;
   try {
     const loans = await prisma.loan.findMany({
-      where: { book: COMPANY_BOOKS, returnedAt: null, dueDate: { lte: new Date(today + "T00:00:00Z") } },
+      // Peminjam yang sudah nonaktif jangan dikirimi pengingat WA/push terus-
+      // menerus. Bukunya tetap tercatat di admin (pinjaman belum kembali), tapi
+      // tagihannya diselesaikan manual oleh admin, bukan lewat bot.
+      where: { book: COMPANY_BOOKS, returnedAt: null, user: { active: true }, dueDate: { lte: new Date(today + "T00:00:00Z") } },
       include: { user: true, book: true, reminders: true },
       orderBy: [{ dueDate: "asc" }, { borrowedAt: "asc" }],
     });
@@ -197,12 +200,15 @@ export async function runReminderJob(opts: JobOptions = {}): Promise<JobResult> 
   // supaya dia tahu kondisi seluruh tim tanpa harus buka panel.
   try {
     const lateLoans = await prisma.loan.findMany({
-      where: { book: COMPANY_BOOKS, returnedAt: null, dueDate: { lt: new Date(today + "T00:00:00Z") } },
+      // Rekap admin hanya memuat pinjaman orang AKTIF — pinjaman orang yang
+      // sudah keluar tidak perlu masuk daftar keterlambatan harian (tetap bisa
+      // dilihat di halaman Admin › Pinjaman).
+      where: { book: COMPANY_BOOKS, returnedAt: null, user: { active: true }, dueDate: { lt: new Date(today + "T00:00:00Z") } },
       include: { user: true, book: true },
       orderBy: [{ dueDate: "asc" }],
     });
     const admins = await prisma.user.findMany({
-      where: { role: "ADMIN" },
+      where: { role: "ADMIN", active: true },
       select: { phone: true },
     });
     if (lateLoans.length === 0) {
