@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { getDashboard } from "@/lib/stats";
-import { formatTanggalPendek } from "@/lib/dates";
+import { formatTanggal, formatTanggalPendek } from "@/lib/dates";
+import { getPageHistoryByUser, PAGE_HISTORY_DAYS } from "@/lib/reading";
 import { Stat, StatusChip } from "@/components/ui";
 
 export const metadata = { title: "Dashboard" };
@@ -16,7 +17,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const user = await requireUser();
   const { tab: t } = await searchParams;
   const tab = TABS.some((x) => x.key === t) ? t! : "ranking";
-  const d = await getDashboard(undefined, user);
+  const isAdmin = user.role === "ADMIN";
+  const [d, pageHistory] = await Promise.all([
+    getDashboard(undefined, user),
+    // Riwayat update halaman per orang — khusus admin, dan hanya dihitung saat tab "Per orang" dibuka.
+    isAdmin && tab === "orang" ? getPageHistoryByUser(user) : Promise.resolve(null),
+  ]);
   return (
     <>
       <h1>Dashboard 📊</h1>
@@ -121,6 +127,42 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               {u.finished.length === 0 ? <p className="muted small">Belum ada.</p> : (
                 <ul className="list">{u.finished.map((b) => <li key={b.id}>{b.title} {b.author && <span className="small muted">· {b.author}</span>}</li>)}</ul>
               )}
+              {pageHistory && (() => {
+                const hist = pageHistory.get(u.userId) ?? [];
+                return (
+                  <details data-testid="person-page-history" style={{ marginTop: 10 }}>
+                    <summary>
+                      <span>📈 Riwayat update halaman</span>
+                      <span className="chip">{hist.length} hari</span>
+                    </summary>
+                    <div className="inner">
+                      <p className="muted small" style={{ marginTop: 0 }}>
+                        Khusus admin · {PAGE_HISTORY_DAYS} hari terakhir · beberapa update dalam sehari digabung jadi satu baris per buku.
+                      </p>
+                      {hist.length === 0 ? <p className="muted small">Belum ada catatan halaman.</p> : (
+                        <ul className="list">
+                          {hist.map((day) => (
+                            <li key={day.dayKey}>
+                              <div className="row between">
+                                <b>{formatTanggal(day.dayKey)}</b>
+                                <span className="chip amber">{day.pages} hlm</span>
+                              </div>
+                              {day.books.map((b) => (
+                                <div key={b.bookId} className="small">
+                                  📖 {b.title}
+                                  <span className="muted">
+                                    {" "}· +{b.pagesRead} hlm · sampai hlm {b.lastPage}{b.totalPages ? `/${b.totalPages}` : ""}
+                                  </span>
+                                </div>
+                              ))}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </details>
+                );
+              })()}
               {/* Buku yang sudah kembali ke rak sengaja DILIPAT: yang dicari
                   di dashboard adalah "sekarang dia sedang baca apa". */}
               {u.returned.length > 0 && (

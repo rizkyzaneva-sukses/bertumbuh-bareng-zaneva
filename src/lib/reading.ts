@@ -210,6 +210,62 @@ export async function recordReading(
    });
  }
 
+/** Satu hari dalam riwayat update halaman seseorang. */
+export type PageHistoryDay = {
+  dayKey: string;
+  pages: number;
+  books: { bookId: string; title: string; pagesRead: number; lastPage: number; totalPages: number | null }[];
+};
+
+/** Berapa hari ke belakang riwayat update halaman di Dasbor admin. */
+export const PAGE_HISTORY_DAYS = 60;
+
+/**
+ * Riwayat update halaman SEMUA orang, dikelompokkan per orang lalu per hari
+ * (terbaru di atas) — untuk Dasbor admin tab "Per orang". Bos: *"riwayat
+ * update perhalaman tiap orang khusus admin"*.
+ *
+ * Sumbernya log harian (`ReadingLog`), jadi satu baris = satu buku pada satu
+ * hari: berapa halaman dibaca hari itu dan sampai halaman berapa. Beberapa
+ * kali update dalam sehari sudah tergabung di situ (jam per update memang
+ * tidak disimpan). Baris "cuma membetulkan angka" (0 halaman) dilewati.
+ */
+export async function getPageHistoryByUser(viewer: BookViewer, now = new Date(), days = PAGE_HISTORY_DAYS) {
+  const since = addDays(jakartaKey(now), -(days - 1));
+  const logs = await prisma.readingLog.findMany({
+    where: { dayKey: { gte: since }, pagesRead: { gt: 0 } },
+    select: {
+      userId: true,
+      bookId: true,
+      dayKey: true,
+      pagesRead: true,
+      lastPage: true,
+      book: { select: { title: true, pages: true, ownerId: true, access: { select: { userId: true } } } },
+    },
+    orderBy: [{ dayKey: "desc" }, { pagesRead: "desc" }],
+  });
+
+  const byUser = new Map<string, PageHistoryDay[]>();
+  for (const l of logs) {
+    const list = byUser.get(l.userId) ?? [];
+    if (!byUser.has(l.userId)) byUser.set(l.userId, list);
+    let day = list[list.length - 1];
+    if (!day || day.dayKey !== l.dayKey) {
+      day = { dayKey: l.dayKey, pages: 0, books: [] };
+      list.push(day);
+    }
+    day.pages += l.pagesRead;
+    day.books.push({
+      bookId: l.bookId,
+      title: bolehLihat(l.book, viewer) ? l.book.title : "Buku pribadi",
+      pagesRead: l.pagesRead,
+      lastPage: l.lastPage,
+      totalPages: l.book.pages,
+    });
+  }
+  return byUser;
+}
+
 // Hak mencatat mengikuti pemilik, bahkan untuk admin. Kunci juga menjaga delta saat dua tab menyimpan bersamaan.
 async function bookForProgress(tx: Prisma.TransactionClient, userId: string, id: string) {
   await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${id} FOR UPDATE`;

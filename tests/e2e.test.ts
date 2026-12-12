@@ -465,6 +465,12 @@ describe("alur end-to-end lewat HTTP", () => {
     expect((await budi.api("/api/progress", "POST", { bookId, reading: true })).status).toBe(200);
     expect((await sinta.api("/api/progress", "POST", { bookId, lastPage: 30 })).status).toBe(200);
 
+    // Riwayat update halaman per orang di Dasbor: hanya admin yang melihatnya
+    const dashAdmin = (await admin.html("/dashboard?tab=orang")).text;
+    expect(dashAdmin).toContain("person-page-history");
+    expect(dashAdmin).toMatch(/Buku Baca Di Kantor.{0,200}sampai hlm .{0,40}30/);
+    expect((await sinta.html("/dashboard?tab=orang")).text).not.toContain("person-page-history");
+
     // Sinta berhenti baca -> hilang dari daftar sedang baca, tapi progres 30 tetap tersimpan
     const stop = await sinta.api("/api/progress", "POST", { bookId, reading: false });
     expect(stop.status).toBe(200);
