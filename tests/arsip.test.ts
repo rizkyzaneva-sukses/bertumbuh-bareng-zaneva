@@ -14,7 +14,7 @@ import { resetDb } from "./helpers";
  *  1. buku arsip hilang dari rak, tapi barisnya TIDAK terhapus
  *  2. buku arsip tidak bisa dipinjam, termasuk lewat API langsung
  *  3. riwayat pinjam + progres baca TETAP UTUH setelah diarsipkan
- *  4. pinjaman yang berjalan tetap bisa dikembalikan
+ *  4. pinjaman yang berjalan otomatis dikembalikan saat diarsipkan
  *  5. bisa dikembalikan ke rak dan langsung bisa dipinjam lagi
  *  6. arsip berulang tidak error dan tidak memundurkan tanggal
  */
@@ -82,18 +82,40 @@ describe("arsip buku", () => {
     expect(prog?.status).toBe("SELESAI");
   });
 
-  it("pinjaman yang BERJALAN tetap bisa dikembalikan setelah buku diarsipkan", async () => {
-    // Kasus nyata Bos: "buku boleh dibawa ke rumah", lalu bukunya mau disimpan.
-    // Mengarsipkan tidak boleh mengunci pinjaman yang sudah berjalan.
+  it("pinjaman yang BERJALAN otomatis dikembalikan saat buku diarsipkan", async () => {
+    // Bos: "setelah arsip otomatis kembalikan, bukunya tidak akan ada di status minjam orangnya".
     const { u, b } = await mk();
     const loan = await borrowBook(u.id, b.id);
+    await saveProgress(u.id, b.id, 40);
+    const t = new Date("2026-12-12T10:00:00+07:00");
+
+    const res = await setArchived(b.id, true, t);
+    expect(res.returnedLoans).toBe(1); // admin diberi tahu berapa yang dikembalikan
+
+    const after = await prisma.loan.findUnique({ where: { id: loan.id } });
+    expect(after).toMatchObject({ status: "DIKEMBALIKAN", returnedVia: "ADMIN", condition: "BAIK", returnNonce: null });
+    expect(after!.returnedAt).toEqual(t);
+    // Tidak ada lagi di status pinjam peminjam
+    expect(await prisma.loan.count({ where: { userId: u.id, returnedAt: null } })).toBe(0);
+    // Progres halaman tetap utuh
+    expect((await prisma.readingProgress.findUnique({ where: { userId_bookId: { userId: u.id, bookId: b.id } } }))!.lastPage).toBe(40);
+    // Tidak mengantre WA "beres bacanya?" (peminjam tidak merasa mengembalikan)
+    expect(await prisma.waPrompt.count({ where: { userId: u.id } })).toBe(0);
+    // Mengembalikan lagi -> sudah dikembalikan
+    await expect(returnLoan(loan.id, "USER")).rejects.toMatchObject({ code: "ALREADY_RETURNED" });
+  });
+
+  it("arsip ulang ikut membersihkan pinjaman lama yang masih berjalan di buku arsip", async () => {
+    // Buku yang diarsipkan sebelum aturan otomatis-kembali masih bisa punya pinjaman berjalan.
+    const { u, b } = await mk();
+    const loan = await borrowBook(u.id, b.id);
+    const t1 = new Date("2026-12-01T10:00:00+07:00");
+    await prisma.book.update({ where: { id: b.id }, data: { archivedAt: t1 } });
 
     const res = await setArchived(b.id, true);
-    expect(res.activeLoans).toBe(1); // admin diberi tahu ada pinjaman berjalan
-
-    await expect(returnLoan(loan.id, "USER")).resolves.toBeTruthy();
-    const after = await prisma.loan.findUnique({ where: { id: loan.id } });
-    expect(after!.returnedAt).not.toBeNull();
+    expect(res.returnedLoans).toBe(1);
+    expect((await prisma.loan.findUnique({ where: { id: loan.id } }))!.returnedAt).not.toBeNull();
+    expect((await prisma.book.findUnique({ where: { id: b.id } }))!.archivedAt).toEqual(t1);
   });
 
   it("dikembalikan ke rak → muncul lagi dan bisa dipinjam", async () => {

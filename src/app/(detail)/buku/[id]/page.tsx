@@ -10,10 +10,9 @@ import { displayPhone } from "@/lib/phone";
 import { BookCover } from "@/components/BookCover";
 import { BorrowButton, MoveToReadingButton, ShelfReadingButton } from "@/components/LoanActions";
 import { ProgressBar } from "@/components/ReadingControls";
-import { formatDateTimeWib, formatTanggal, formatTanggalPendek, jakartaKey, keyFromDbDate } from "@/lib/dates";
-import { effectiveStatus } from "@/lib/loan-status";
-import { CONDITION_LABEL, isCondition } from "@/lib/conditions";
-import { StatusChip, ConditionChip } from "@/components/ui";
+import { formatTanggal, formatTanggalPendek, jakartaKey, keyFromDbDate } from "@/lib/dates";
+import { getLoanHistory } from "@/lib/loan-history";
+import { LoanHistoryList } from "@/components/LoanHistoryList";
 import { getLoanWorkingDays } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -64,27 +63,7 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
   // Riwayat pinjam lengkap buku ini — hanya admin (anggota tidak perlu tahu
   // siapa saja yang pernah meminjam). Buku pribadi tidak bisa dipinjam.
   const isAdmin = user.role === "ADMIN";
-  const loanHistory =
-    isAdmin && !book.ownerId
-      ? await prisma.loan.findMany({
-          where: { bookId: id },
-          select: {
-            id: true,
-            userId: true,
-            borrowedAt: true,
-            dueDate: true,
-            returnedAt: true,
-            returnedVia: true,
-            status: true,
-            condition: true,
-            conditionNote: true,
-            renewCount: true,
-            user: { select: { name: true, phone: true } },
-          },
-          orderBy: { borrowedAt: "desc" },
-        })
-      : [];
-  const via = { LINK: "lewat link WA", USER: "oleh peminjam", ADMIN: "oleh admin" } as const;
+  const loanHistory = isAdmin && !book.ownerId ? ((await getLoanHistory([id])).get(id) ?? []) : [];
 
   const taken = active.length;
   const available = Math.max(0, book.stock - taken);
@@ -253,35 +232,7 @@ export default async function DetailBukuPage({ params }: { params: Promise<{ id:
         <div className="card" style={{ marginTop: 14 }} data-testid="admin-loan-history">
           <b>Riwayat peminjaman ({loanHistory.length})</b>
           <span className="small muted"> · hanya terlihat oleh admin</span>
-          {loanHistory.length === 0 ? (
-            <p className="muted" style={{ margin: "6px 0 0" }}>Buku ini belum pernah dipinjam.</p>
-          ) : (
-            <ul className="list" style={{ marginTop: 4 }}>
-              {loanHistory.map((l) => (
-                <li key={l.id}>
-                  <div className="row between">
-                    <div style={{ minWidth: 0 }}>
-                      <b>{l.user.name.trim() || displayPhone(l.user.phone)}</b>
-                      <span className="small muted"> · {displayPhone(l.user.phone)}</span>
-                    </div>
-                    <span className="row" style={{ gap: 4 }}>
-                      {isCondition(l.condition) && l.condition !== "BAIK" && <ConditionChip condition={l.condition} />}
-                      <StatusChip status={effectiveStatus(l)} />
-                    </span>
-                  </div>
-                  <div className="small muted">
-                    Dipinjam {formatDateTimeWib(l.borrowedAt)}
-                    {l.returnedAt
-                      ? ` · kembali ${formatDateTimeWib(l.returnedAt)}${l.returnedVia ? ` ${via[l.returnedVia]}` : ""}`
-                      : ` · tempo ${formatTanggalPendek(keyFromDbDate(l.dueDate))}`}
-                    {l.renewCount > 0 ? ` · diperpanjang ${l.renewCount}×` : ""}
-                    {l.returnedAt && isCondition(l.condition) ? ` · kondisi ${CONDITION_LABEL[l.condition]}` : ""}
-                  </div>
-                  {l.conditionNote && <div className="small" style={{ fontStyle: "italic" }}>“{l.conditionNote}”</div>}
-                </li>
-              ))}
-            </ul>
-          )}
+          <LoanHistoryList rows={loanHistory} />
         </div>
       ) : null}
 

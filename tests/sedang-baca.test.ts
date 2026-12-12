@@ -162,9 +162,9 @@ describe("sedang baca di kantor (buku tetap di rak, tanpa batas waktu)", () => {
     // Memindahkan lagi pinjaman yang sudah selesai ditolak
     await expect(moveLoanToReading(loan.id, "USER", tMove)).rejects.toMatchObject({ code: "ALREADY_RETURNED" });
 
-    // Buku yang sudah diarsipkan ditolak
+    // Buku yang diarsipkan: pinjamannya sudah otomatis dikembalikan, jadi tidak bisa dipindah lagi
     const loan2 = await borrowBook(sinta.id, b2.id, tBorrow);
     await setArchived(b2.id, true);
-    await expect(moveLoanToReading(loan2.id, "ADMIN", tMove)).rejects.toMatchObject({ code: "ARCHIVED" });
+    await expect(moveLoanToReading(loan2.id, "ADMIN", tMove)).rejects.toMatchObject({ code: "ALREADY_RETURNED" });
   });
 });

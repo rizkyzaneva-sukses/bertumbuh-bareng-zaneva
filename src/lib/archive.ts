@@ -27,44 +27,74 @@ export const RAK_FILTER = { archivedAt: null } as const;
 /** Filter untuk query yang hanya mau buku yang DIARSIPKAN. */
 export const ARSIP_FILTER = { archivedAt: { not: null } } as const;
 
-export type ArchiveResult = { id: string; title: string; archived: boolean; activeLoans: number };
+export type ArchiveResult = {
+  id: string;
+  title: string;
+  archived: boolean;
+  /** Berapa pinjaman yang masih berjalan saat diarsipkan — semuanya otomatis dikembalikan. */
+  returnedLoans: number;
+};
 
 /**
  * Arsipkan / kembalikan buku ke rak.
  *
- * Aturan yang saya putuskan (dan alasannya):
+ * Aturan:
  *
- *  - Mengarsipkan buku yang SEDANG DIPINJAM **diizinkan**. Justru ini kasus
- *    yang Bos maksud ("butuh buat pribadi"): buku diambil dari rak, tapi
- *    pinjaman yang berjalan tetap jalan sampai jatuh tempo dan tetap bisa
- *    dikembalikan / diperpanjang seperti biasa. Yang dilarang hanya pinjaman
- *    BARU.
- *  - Karena itu `activeLoans` dikembalikan supaya UI bisa memberi tahu admin
- *    berapa pinjaman yang masih berjalan.
+ *  - Mengarsipkan buku yang SEDANG DIPINJAM **otomatis mengembalikan**
+ *    pinjamannya. Bos: *"setelah arsip otomatis kembalikan, bukunya tidak
+ *    akan ada di status minjam orangnya"*. Pinjaman ditandai dikembalikan
+ *    oleh admin dengan kondisi Baik, jadi buku hilang dari status pinjam
+ *    peminjam, tidak ada jatuh tempo, dan pengingat WA berhenti. Progres
+ *    halaman peminjam tetap utuh.
+ *  - Pertanyaan WA "beres bacanya?" sengaja TIDAK dikirim: peminjam tidak
+ *    merasa mengembalikan apa-apa, jadi pesan "terima kasih sudah
+ *    mengembalikan" justru membingungkan.
+ *  - Sebelumnya (sampai Des 2026) pinjaman dibiarkan berjalan. Buku yang
+ *    diarsipkan ulang ikut membersihkan pinjaman lama seperti itu.
  *  - Buku yang sudah diarsipkan lalu diarsipkan lagi = tidak error (idempoten),
  *    tanggal arsip pertama yang dipertahankan supaya tidak "muda lagi".
  */
 export async function setArchived(bookId: string, archived: boolean, now = new Date()): Promise<ArchiveResult> {
-  const book = await prisma.book.findUnique({
-    where: { id: bookId },
-    select: { id: true, title: true, archivedAt: true },
+  return prisma.$transaction(async (tx) => {
+    // Kunci baris buku supaya tidak ada pinjaman baru yang lolos di antara
+    // "kembalikan semua pinjaman" dan "tandai arsip" (borrowBook mengunci baris yang sama).
+    await tx.$queryRaw`SELECT id FROM "Book" WHERE id = ${bookId} FOR UPDATE`;
+    const book = await tx.book.findUnique({
+      where: { id: bookId },
+      select: { id: true, title: true, archivedAt: true },
+    });
+    if (!book) throw new AppError("NOT_FOUND", "Buku tidak ditemukan", 404);
+
+    let returnedLoans = 0;
+    if (archived) {
+      const res = await tx.loan.updateMany({
+        where: { bookId, returnedAt: null },
+        data: {
+          returnedAt: now,
+          returnedVia: "ADMIN",
+          status: "DIKEMBALIKAN",
+          returnNonce: null,
+          condition: "BAIK",
+          conditionNote: "Otomatis dikembalikan karena buku diarsipkan",
+        },
+      });
+      returnedLoans = res.count;
+    }
+
+    // Sudah sesuai permintaan → jangan memundurkan/memajukan tanggal arsip.
+    const sudah = book.archivedAt !== null;
+    if (sudah !== archived) {
+      await tx.book.update({
+        where: { id: book.id },
+        data: { archivedAt: archived ? now : null },
+      });
+      console.log(
+        `[arsip] "${book.title}" ${archived ? "diarsipkan" : "dikembalikan ke rak"}` +
+          (returnedLoans ? ` (${returnedLoans} pinjaman otomatis dikembalikan)` : ""),
+      );
+    }
+    return { id: book.id, title: book.title, archived, returnedLoans };
   });
-  if (!book) throw new AppError("NOT_FOUND", "Buku tidak ditemukan", 404);
-
-  const activeLoans = await prisma.loan.count({ where: { bookId, returnedAt: null } });
-
-  // Sudah sesuai permintaan → jangan sentuh apa pun (termasuk jangan
-  // memundurkan/memajukan tanggal arsip).
-  const sudah = book.archivedAt !== null;
-  if (sudah === archived) return { id: book.id, title: book.title, archived: sudah, activeLoans };
-
-  await prisma.book.update({
-    where: { id: book.id },
-    data: { archivedAt: archived ? now : null },
-  });
-
-  console.log(`[arsip] "${book.title}" ${archived ? "diarsipkan" : "dikembalikan ke rak"} (pinjaman aktif: ${activeLoans})`);
-  return { id: book.id, title: book.title, archived, activeLoans };
 }
 
 /** Buku yang boleh dipinjam: ada di rak DAN stoknya belum habis. */

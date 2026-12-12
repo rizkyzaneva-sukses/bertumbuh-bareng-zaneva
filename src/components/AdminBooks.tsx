@@ -340,7 +340,9 @@ export function AdminBooks({ books, owners, archived = [], totalIssues = 0 }: { 
   async function arsip(b: AdminBook, archived: boolean) {
     const pesan = archived
       ? `Arsipkan "${b.title}"?\n\nBuku hilang dari rak dan tidak bisa dipinjam lagi. Sampul, riwayat pinjam, dan progres baca tetap tersimpan, dan bisa dikembalikan ke rak kapan saja.` +
-        (b.active > 0 ? `\n\nCatatan: ${b.active} pinjaman masih berjalan — tetap bisa dikembalikan seperti biasa.` : "")
+        (b.active > 0
+          ? `\n\nPerhatian: ${b.active} pinjaman masih berjalan dan akan OTOMATIS ditandai dikembalikan — buku hilang dari status pinjam peminjamnya. Pastikan bukunya memang sudah di tangan admin.`
+          : "")
       : `Kembalikan "${b.title}" ke rak?\n\nBuku muncul lagi di rak dan bisa dipinjam anggota.`;
     if (!confirm(pesan)) return;
     setErr("");

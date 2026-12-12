@@ -4,6 +4,8 @@ import { getDashboard } from "@/lib/stats";
 import { formatTanggal, formatTanggalPendek } from "@/lib/dates";
 import { getPageHistoryByUser, PAGE_HISTORY_DAYS } from "@/lib/reading";
 import { Stat, StatusChip } from "@/components/ui";
+import { getLoanHistory } from "@/lib/loan-history";
+import { LoanHistoryList } from "@/components/LoanHistoryList";
 
 export const metadata = { title: "Dashboard" };
 
@@ -13,16 +15,27 @@ const TABS = [
   { key: "buku", label: "📖 Per buku" },
 ];
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+/** Cocokkan judul/penulis tanpa peduli huruf besar-kecil dan spasi berlebih. */
+const norm = (s: string) => s.toLocaleLowerCase("id").replace(/\s+/g, " ").trim();
+
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
   const user = await requireUser();
-  const { tab: t } = await searchParams;
-  const tab = TABS.some((x) => x.key === t) ? t! : "ranking";
+  const { tab: t, q: rawQ } = await searchParams;
+  const q = (rawQ ?? "").trim().slice(0, 100);
+  // Mencari judul selalu membawa ke tab "Per buku" — di situlah jawabannya
+  // ("buku ini sudah/sedang dipinjam siapa?").
+  const tab = q ? "buku" : TABS.some((x) => x.key === t) ? t! : "ranking";
   const isAdmin = user.role === "ADMIN";
   const [d, pageHistory] = await Promise.all([
     getDashboard(undefined, user),
     // Riwayat update halaman per orang — khusus admin, dan hanya dihitung saat tab "Per orang" dibuka.
     isAdmin && tab === "orang" ? getPageHistoryByUser(user) : Promise.resolve(null),
   ]);
+  const books = q ? d.perBook.filter((b) => norm(`${b.title} ${b.author}`).includes(norm(q))) : d.perBook;
+  // Riwayat pinjam (siapa saja yang pernah & sedang pinjam) — khusus admin.
+  const loanHistory = isAdmin && tab === "buku" ? await getLoanHistory(books.map((b) => b.id)) : null;
+  // Hasil pencarian yang sedikit langsung dibuka, jadi tidak perlu klik lagi.
+  const autoOpen = Boolean(q) && books.length <= 3;
   return (
     <>
       <h1>Dashboard 📊</h1>
@@ -45,6 +58,27 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <Link key={x.key} href={`/dashboard?tab=${x.key}`} className={tab === x.key ? "on" : ""} role="tab" aria-selected={tab === x.key}>{x.label}</Link>
         ))}
       </div>
+
+      {tab !== "ranking" && (
+        <form action="/dashboard" method="get" className="row" style={{ gap: 8, marginBottom: 12 }} role="search" data-testid="dash-book-search">
+          <input type="hidden" name="tab" value="buku" />
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            placeholder={isAdmin ? "Cari judul buku… (lihat siapa yang pernah/sedang pinjam)" : "Cari judul buku…"}
+            aria-label="Cari judul buku"
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button type="submit" className="btn sm">Cari</button>
+        </form>
+      )}
+      {q && (
+        <p className="muted small" style={{ marginTop: -4 }} data-testid="dash-search-info">
+          {books.length} buku cocok dengan &ldquo;{q}&rdquo; ·{" "}
+          <Link href="/dashboard?tab=buku">hapus pencarian</Link>
+        </p>
+      )}
 
       {tab === "ranking" && (
         <div className="card" data-testid="ranking">
@@ -192,9 +226,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </details>
         ))}
 
+      {tab === "buku" && q && books.length === 0 && (
+        <div className="card muted">Tidak ada buku dengan judul atau penulis &ldquo;{q}&rdquo;.</div>
+      )}
       {tab === "buku" &&
-        d.perBook.map((b) => (
-          <details key={b.id} data-testid="book-stat">
+        books.map((b) => {
+          const hist = loanHistory?.get(b.id) ?? [];
+          return (
+          <details key={b.id} data-testid="book-stat" open={autoOpen || undefined}>
             <summary>
               <span>{b.title}</span>
               {b.readingNow.length > 0 && (
@@ -204,6 +243,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 <span className="chip accent" data-testid="office-reading-count">{b.officeReaders.length} baca di kantor</span>
               )}
               <span className="chip green">{b.readers.length} selesai</span>
+              {loanHistory && hist.length > 0 && <span className="chip">{hist.length}× dipinjam</span>}
             </summary>
             <div className="inner">
               <div className="small muted">{b.author} · tersedia {b.available}/{b.stock}</div>
@@ -240,9 +280,17 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               )}
               <h3>Sudah selesai dibaca</h3>
               {b.readers.length === 0 ? <p className="muted small">Belum ada.</p> : <p>{b.readers.map((r) => r.name).join(", ")}</p>}
+              {loanHistory && (
+                <div data-testid="dash-loan-history">
+                  <h3>Riwayat peminjaman ({hist.length})</h3>
+                  <p className="muted small" style={{ marginTop: -4 }}>Khusus admin · semua yang pernah dan sedang meminjam, terbaru di atas.</p>
+                  <LoanHistoryList rows={hist} />
+                </div>
+              )}
             </div>
           </details>
-        ))}
+          );
+        })}
     </>
   );
 }

@@ -13,6 +13,7 @@ const Body = z.object({ archived: z.boolean() });
  * `POST { archived: false }` → kembali ke rak seperti semula
  *
  * Tidak menghapus apa pun: sampul, riwayat pinjam, dan progres baca tetap utuh.
+ * Pinjaman yang masih berjalan otomatis ditandai dikembalikan (lihat `setArchived`).
  */
 export const POST = handler<{ id: string }>({ admin: true }, async (req, { params }) => {
   const { archived } = Body.parse(await req.json());
@@ -23,8 +24,8 @@ export const POST = handler<{ id: string }>({ admin: true }, async (req, { param
     ok: true,
     ...result,
     pesan: archived
-      ? result.activeLoans > 0
-        ? `"${result.title}" diarsipkan. ${result.activeLoans} pinjaman yang berjalan tetap bisa dikembalikan seperti biasa.`
+      ? result.returnedLoans > 0
+        ? `"${result.title}" diarsipkan. ${result.returnedLoans} pinjaman yang berjalan otomatis ditandai dikembalikan.`
         : `"${result.title}" diarsipkan. Bisa dikembalikan ke rak kapan saja.`
       : `"${result.title}" kembali ke rak dan bisa dipinjam lagi.`,
   });

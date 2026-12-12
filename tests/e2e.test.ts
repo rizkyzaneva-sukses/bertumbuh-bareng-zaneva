@@ -506,6 +506,19 @@ describe("alur end-to-end lewat HTTP", () => {
     expect(adminDetail).toContain("Sinta Dewi");
     expect(adminDetail).toContain("oleh admin");
     expect((await budi.html(`/buku/${bookId}`)).text).not.toContain("admin-loan-history");
+
+    // Dasbor: cari judul -> tab Per buku tersaring; admin melihat riwayat siapa yang pernah/sedang pinjam
+    const cari = (await admin.html(`/dashboard?tab=orang&q=${encodeURIComponent("baca di KANTOR")}`)).text;
+    expect(cari).toContain("dash-search-info");
+    expect(cari).toContain("Buku Baca Di Kantor");
+    expect(cari).not.toContain("Atomic Habits");
+    expect(cari).toContain("dash-loan-history");
+    expect(cari).toMatch(/Riwayat peminjaman \((<!-- -->)?2(<!-- -->)?\)/);
+    expect(cari).toContain("Sinta Dewi");
+    const cariBudi = (await budi.html(`/dashboard?q=${encodeURIComponent("baca di kantor")}`)).text;
+    expect(cariBudi).toContain("Buku Baca Di Kantor");
+    expect(cariBudi).not.toContain("dash-loan-history");
+    expect((await admin.html(`/dashboard?q=zzz-tidak-ada`)).text).toContain("Tidak ada buku dengan judul atau penulis");
   });
 
   it("logout menghapus sesi", async () => {
